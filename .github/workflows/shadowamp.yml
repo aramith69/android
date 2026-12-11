@@ -1,0 +1,43 @@
+name: Build ShadowAmp APK
+
+on:
+  push:
+    paths:
+      - "ShadowAmp/**"
+      - ".github/workflows/shadowamp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ShadowAmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShadowAmp-apk
+          path: ShadowAmp/app/build/outputs/apk/release/*.apk
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk ../ShadowAmp.apk
+      - name: Publish a release with the APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: shadowamp-build-${{ github.run_number }}
+          name: ShadowAmp build ${{ github.run_number }}
+          files: ShadowAmp.apk
+          make_latest: true
