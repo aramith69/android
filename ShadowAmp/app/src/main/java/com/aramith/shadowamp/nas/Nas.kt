@@ -505,14 +505,16 @@ object Nas {
 
     // ---------- Playback ----------
 
-    /** Turns a qnap:// address into a File Station download, starting part-way in for seeking. */
+    /**
+     * Turns a qnap:// address into a File Station download. Seeking uses a normal Range request;
+     * if the NAS ignores it and sends the whole file, the player skips ahead itself.
+     */
     fun resolve(ctx: Context, spec: DataSpec): DataSpec {
         val path = spec.uri.path ?: throw IOException("Bad NAS address")
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
         val parent = path.substringBeforeLast('/', "")
         val file = path.substringAfterLast('/')
         val url = base(s).addPathSegments("cgi-bin/filemanager/utilRequest.cgi")
-            .addPathSegment(file)
             .addQueryParameter("func", "download")
             .addQueryParameter("sid", ensureSid(ctx))
             .addQueryParameter("isfolder", "0")
@@ -520,9 +522,8 @@ object Nas {
             .addQueryParameter("source_path", parent)
             .addQueryParameter("source_file", file)
             .addQueryParameter("source_total", "1")
-            .apply { if (spec.position > 0) addQueryParameter("offset", spec.position.toString()) }
             .build()
-        return spec.buildUpon().setUri(Uri.parse(url.toString())).setPosition(0).build()
+        return spec.buildUpon().setUri(Uri.parse(url.toString())).build()
     }
 
     // ---------- Helpers ----------

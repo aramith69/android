@@ -55,7 +55,10 @@ object NasCache {
     /** Up to 1 GB of recently played NAS music is kept, so replays don't use mobile data. */
     @Synchronized
     fun get(ctx: Context): SimpleCache = cache ?: SimpleCache(
-        File(ctx.cacheDir, "nas-audio"),
+        File(ctx.cacheDir, "nas-audio-2").also {
+            // Songs cached by older versions may be damaged: remove that cache.
+            File(ctx.cacheDir, "nas-audio").deleteRecursively()
+        },
         LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L),
         StandaloneDatabaseProvider(ctx.applicationContext)
     ).also { cache = it }

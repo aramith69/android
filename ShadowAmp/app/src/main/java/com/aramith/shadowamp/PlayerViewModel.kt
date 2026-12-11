@@ -159,10 +159,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         kbps = if (br > 0) br / 1000 else 0
         khz = fmt?.sampleRate?.takeIf { it > 0 }?.let { (it + 500) / 1000 } ?: 0
         stereo = (fmt?.channelCount ?: 2) != 1
-        playError = c.playerError?.let {
+        playError = c.playerError?.let { err ->
+            val why = (err.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ') +
+                (err.cause?.message?.let { " · " + it.take(80) } ?: "")).uppercase()
             if (track?.uri?.startsWith(Nas.SCHEME + ":") == true && Nas.needsSignIn) "NAS NEEDS A NEW 2-STEP CODE · LIBRARY › NAS FOLDER"
-            else if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "CAN'T REACH THE NAS · CHECK WI-FI OR VPN"
-            else "CAN'T PLAY THIS FILE"
+            else if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "NAS SONG FAILED: $why"
+            else "CAN'T PLAY THIS FILE: $why"
         }
 
         if (++pollCount % 20 == 0) {
