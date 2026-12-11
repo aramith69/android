@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,7 +34,10 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.addFolder(uri)
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         ScreenHeader("MUSIC FOLDERS") { go(0) }
 
         Panel("LIBRARY STATUS", gap = 8.dp) {
@@ -64,17 +67,17 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
             }
         }
 
-        Panel("SCAN THESE FOLDERS", Modifier.weight(1f), gap = 8.dp) {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Panel("SCAN THESE FOLDERS", gap = 8.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (vm.folders.isEmpty()) {
-                    item {
+                    run {
                         T(
                             "Tap PHONE FOLDER to pick music on this phone or its SD card, or NAS FOLDER to sign in to your QNAP and pick a folder there. Add as many as you like.",
                             14.sp, Pal.Muted, maxLines = 5, modifier = Modifier.padding(8.dp)
                         )
                     }
                 }
-                itemsIndexed(vm.folders) { i, f ->
+                vm.folders.forEachIndexed { i, f ->
                     val shape = RoundedCornerShape(3.dp)
                     Row(
                         Modifier
@@ -132,7 +135,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
             }
         }
 
-        Panel("OPTIONS", Modifier.padding(bottom = 4.dp), gap = 2.dp) {
+        Panel("OPTIONS", gap = 2.dp) {
             OptionRow("Include subfolders", vm.includeSubfolders) { vm.changeIncludeSubfolders(!vm.includeSubfolders) }
             OptionRow("Skip clips under 30 seconds", vm.skipShort) { vm.changeSkipShort(!vm.skipShort) }
             T("MP3 · FLAC · OGG · OPUS · M4A · AAC · WAV  ·  rescan after changing options", 15.sp, Pal.Muted, lcd = true, maxLines = 2)
