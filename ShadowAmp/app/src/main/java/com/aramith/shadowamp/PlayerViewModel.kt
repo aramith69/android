@@ -73,6 +73,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var includeSubfolders by mutableStateOf(prefs.getBoolean("subfolders", true)); private set
     var skipShort by mutableStateOf(prefs.getBoolean("skipShort", true)); private set
     var scanMessage by mutableStateOf<String?>(null); private set
+    var scanText by mutableStateOf(""); private set
     var playError by mutableStateOf<String?>(null); private set
 
     // ---- NAS (QNAP) ----
@@ -159,7 +160,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         khz = fmt?.sampleRate?.takeIf { it > 0 }?.let { (it + 500) / 1000 } ?: 0
         stereo = (fmt?.channelCount ?: 2) != 1
         playError = c.playerError?.let {
-            if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "CAN'T REACH THE NAS · CHECK WI-FI OR VPN"
+            if (track?.uri?.startsWith(Nas.SCHEME + ":") == true && Nas.needsSignIn) "NAS NEEDS A NEW 2-STEP CODE · LIBRARY › NAS FOLDER"
+            else if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "CAN'T REACH THE NAS · CHECK WI-FI OR VPN"
             else "CAN'T PLAY THIS FILE"
         }
 
@@ -313,6 +315,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (scanning) return
         scanning = true
         scanMessage = null
+        scanText = ""
         scanDone = 0
         scanTotal = 0
         val targets = folders.filter { it.enabled }.toList()
@@ -324,7 +327,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val failed = ArrayList<MusicFolder>()
                 val found = targets.mapNotNull { f ->
                     try {
-                        val files = if (f.uri.startsWith(Nas.SCHEME + ":")) Nas.listAudio(ctx, Uri.parse(f.uri).path ?: "/", recursive)
+                        val files = if (f.uri.startsWith(Nas.SCHEME + ":")) Nas.listAudio(ctx, Uri.parse(f.uri).path ?: "/", recursive) { dirs, songs ->
+                            viewModelScope.launch { scanText = "SEARCHING ${f.name.uppercase()}… $dirs FOLDERS · $songs SONGS" }
+                        }
                         else Library.listAudio(ctx, Uri.parse(f.uri), recursive)
                         f to files
                     } catch (e: Exception) {
@@ -412,7 +417,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     // ---- NAS ----
     fun openNas() {
         nasError = null
-        if (Nas.isSignedIn(ctx)) {
+        if (Nas.needsSignIn) {
+            nasNeedCode = true
+            nasError = "The NAS ended the session. Enter your password and a new 2-step code."
+            nasScreen = "login"
+        } else if (Nas.isSignedIn(ctx)) {
             nasScreen = "browse"
             nasOpen(null)
         } else {

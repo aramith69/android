@@ -44,7 +44,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     T("${vm.folders.count { it.enabled }} FOLDERS", 22.sp, Pal.Cyan, lcd = true)
                 }
                 val status = when {
-                    vm.scanning && vm.scanTotal == 0 -> "LOOKING FOR MUSIC…"
+                    vm.scanning && vm.scanTotal == 0 -> vm.scanText.ifEmpty { "LOOKING FOR MUSIC…" }
                     vm.scanning -> "READING TAGS… ${vm.scanDone} / ${vm.scanTotal}"
                     vm.folders.isEmpty() -> "NO FOLDERS YET · TAP ADD FOLDER"
                     else -> "LIBRARY UP TO DATE"

@@ -108,11 +108,17 @@ object Library {
         } finally {
             runCatching { r.release() }
         }
+        // NAS music in iTunes-style folders (Artist/Album/01 Song.m4a): take the artist from the folders.
+        if (f.uri.startsWith("qnap:") && artist.isNullOrBlank()) {
+            val segs = Uri.parse(f.uri).pathSegments
+            val rootDepth = Uri.parse(folderUri).pathSegments.size
+            if (segs.size - rootDepth >= 3) artist = segs[segs.size - 3]
+        }
         if (title.isNullOrBlank()) {
             var base = f.name.substringBeforeLast('.')
             base = base.replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "")
             val split = base.split(" - ", limit = 2)
-            if (split.size == 2 && artist.isNullOrBlank()) {
+            if (split.size == 2 && (artist.isNullOrBlank() || f.uri.startsWith("qnap:"))) {
                 artist = split[0].trim(); title = split[1].trim()
             } else {
                 title = base.trim()

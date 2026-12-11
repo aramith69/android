@@ -33,6 +33,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -297,6 +300,7 @@ object Nas {
                 sid = newSid
                 sidAt = System.currentTimeMillis()
                 cachedClient = null
+                needsSignIn = false
                 return LoginResult.Ok
             } catch (e: SSLException) {
                 var detail = e.message ?: e.javaClass.simpleName
@@ -363,7 +367,12 @@ object Nas {
         }
     }
 
-    class AuthException(message: String) : IOException(message)
+    class AuthException(message: String) : IOException(message) {
+        init { needsSignIn = true }
+    }
+
+    /** Set when the NAS wants a fresh sign-in (e.g. a new 2-step code), so the app can say so. */
+    @Volatile var needsSignIn = false
 
     private fun tokenLogin(ctx: Context, s: Settings): String {
         val now = System.currentTimeMillis()
@@ -451,20 +460,41 @@ object Nas {
         return out
     }
 
-    /** Every music file in [path] (and its subfolders if [recursive]). */
-    fun listAudio(ctx: Context, path: String, recursive: Boolean): List<FoundFile> {
+    /** Every music file in [path] (and its subfolders if [recursive]), asking about 6 folders at a time. */
+    fun listAudio(
+        ctx: Context, path: String, recursive: Boolean,
+        progress: (folders: Int, files: Int) -> Unit = { _, _ -> }
+    ): List<FoundFile> {
         val out = ArrayList<FoundFile>()
-        val stack = ArrayDeque<String>()
-        stack.add(path)
-        while (stack.isNotEmpty()) {
-            val dir = stack.removeLast()
-            for (e in list(ctx, dir)) {
-                if (e.isFolder) {
-                    if (recursive) stack.add(e.path)
-                } else if (e.name.substringAfterLast('.', "").lowercase() in AUDIO_EXT) {
-                    out.add(FoundFile(trackUri(e.path), e.name, e.size))
+        val pool = Executors.newFixedThreadPool(6)
+        var folders = 0
+        try {
+            var level = listOf(path)
+            while (level.isNotEmpty()) {
+                val results = pool.invokeAll(level.map { dir -> Callable { list(ctx, dir) } })
+                val next = ArrayList<String>()
+                results.forEachIndexed { i, f ->
+                    val entries = try {
+                        f.get()
+                    } catch (e: ExecutionException) {
+                        // The chosen folder itself must work; a broken subfolder is skipped.
+                        if (level[i] == path) throw (e.cause as? IOException ?: IOException(e.cause?.message ?: "NAS error"))
+                        emptyList()
+                    }
+                    folders++
+                    for (e in entries) {
+                        if (e.isFolder) {
+                            if (recursive) next.add(e.path)
+                        } else if (e.name.substringAfterLast('.', "").lowercase() in AUDIO_EXT) {
+                            out.add(FoundFile(trackUri(e.path), e.name, e.size))
+                        }
+                    }
                 }
+                progress(folders, out.size)
+                level = next
             }
+        } finally {
+            pool.shutdownNow()
         }
         return out
     }
