@@ -172,7 +172,7 @@ fun PlayerScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     }
                     LazyColumn(state = list) {
                         itemsIndexed(vm.queue) { i, t ->
-                            TrackRow(i, t.display, Library.formatTime(t.durationMs), i == vm.currentIndex, false) { vm.playIndex(i) }
+                            TrackRow(i, t.display, Library.lengthText(t.durationMs), i == vm.currentIndex, false) { vm.playIndex(i) }
                         }
                     }
                 }

@@ -51,6 +51,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 }
                 T(status, 18.sp, if (vm.scanning) Pal.Magenta else Pal.Cyan, lcd = true)
                 vm.scanMessage?.let { T(it, 16.sp, Pal.Magenta, lcd = true, maxLines = 8) }
+                if (vm.detailsText.isNotEmpty()) T(vm.detailsText, 16.sp, Pal.Cyan, lcd = true, maxLines = 2)
                 val frac = when {
                     !vm.scanning -> if (vm.folders.isEmpty()) 0f else 1f
                     vm.scanTotal == 0 -> 0.05f
@@ -109,9 +110,14 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     T("NAS FOLDER", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
                 }
             }
-            Bevel({ vm.rescan() }, Modifier.fillMaxWidth().height(44.dp)) {
-                Ico(Icons.Rescan, Pal.Text, 16.dp)
-                T("RESCAN ALL FOLDERS", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Bevel({ vm.rescan() }, Modifier.weight(1f).height(44.dp)) {
+                    Ico(Icons.Rescan, Pal.Text, 16.dp)
+                    T("RESCAN", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
+                }
+                Bevel({ vm.readSongDetails() }, Modifier.weight(1f).height(44.dp)) {
+                    T("READ SONG DETAILS", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                }
             }
             if (vm.nasSignedIn) {
                 T("NAS: ${vm.nasLabel}", 12.sp, Pal.Muted, modifier = Modifier.clickable { vm.openNas() })

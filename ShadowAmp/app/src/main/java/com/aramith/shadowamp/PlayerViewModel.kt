@@ -33,6 +33,7 @@ import androidx.media3.datasource.cache.CacheWriter
 import com.aramith.shadowamp.nas.NasCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -128,6 +129,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var watchBusy by mutableStateOf(false); private set
     var fromPhoneAt by mutableLongStateOf(prefs.getLong("fromPhoneAt", 0L)); private set
     var offlineText by mutableStateOf(""); private set
+    var detailsText by mutableStateOf(""); private set
+    private var detailsJob: Job? = null
     var savedBytes by mutableLongStateOf(0L); private set
     private var offlineJob: Job? = null
 
@@ -142,6 +145,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             WatchNet.start(app)
             refreshSaved()
         } else {
+            readSongDetails(auto = true)
             viewModelScope.launch {
                 val names = withContext(Dispatchers.IO) { WatchSync.watches(ctx) }
                 watchStatus = if (names.isEmpty()) "NO WATCH CONNECTED" else names.first().uppercase() + " · CONNECTED"
@@ -197,6 +201,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (track?.uri?.startsWith(Nas.SCHEME + ":") == true && Nas.needsSignIn) "NAS NEEDS A NEW 2-STEP CODE · LIBRARY › NAS FOLDER"
             else if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "NAS SONG FAILED: $why"
             else "CAN'T PLAY THIS FILE: $why"
+        }
+
+        // A NAS song's length becomes known once it plays: keep it.
+        if (track != null && track.durationMs <= 0L && durationMs > 0L && c.playbackState == Player.STATE_READY) {
+            applyUpdates(mapOf(track.uri to track.copy(durationMs = durationMs)))
         }
 
         if (++pollCount % 20 == 0) {
@@ -290,7 +299,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         saveQueue()
     }
 
-    fun totalTime(): String = Library.formatTime(queue.sumOf { it.durationMs })
+    fun totalTime(): String = Library.formatTime(queue.sumOf { it.durationMs.coerceAtLeast(0L) })
 
     fun saveM3u(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -408,6 +417,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             scanDone = scanTotal
             scanning = false
             applyLibrary()
+            readSongDetails(auto = true)
         }
     }
 
@@ -450,6 +460,69 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
         }.getOrNull()
         queue.addAll(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+    }
+
+    // ---- Song details for NAS music ----
+    private fun onUnmeteredNetwork(): Boolean = runCatching {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    }.getOrDefault(false)
+
+    /**
+     * Reads the real title, artist and length of NAS songs that don't have them yet, four at a time.
+     * Runs by itself on Wi-Fi; the button starts or stops it.
+     */
+    fun readSongDetails(auto: Boolean = false) {
+        if (detailsJob?.isActive == true) {
+            if (!auto) {
+                detailsJob?.cancel()
+                detailsText = "STOPPED READING SONG DETAILS"
+            }
+            return
+        }
+        if (auto && (!onUnmeteredNetwork() || BuildConfig.IS_WATCH)) return
+        val todo = allTracks.filter { it.uri.startsWith(Nas.SCHEME + ":") && it.durationMs == 0L }
+        if (todo.isEmpty()) {
+            if (!auto) detailsText = "ALL SONG DETAILS READ"
+            return
+        }
+        detailsJob = viewModelScope.launch(Dispatchers.IO) {
+            val updated = java.util.concurrent.ConcurrentHashMap<String, Track>()
+            var done = 0
+            var pending = HashMap<String, Track>()
+            for (chunk in todo.chunked(4)) {
+                if (!isActive) break
+                val results = chunk.map { t ->
+                    async { runCatching { Library.readNasDetails(ctx, t) }.getOrElse { t.copy(durationMs = -1) } }
+                }.map { it.await() }
+                for (r in results) { updated[r.uri] = r; pending[r.uri] = r }
+                done += chunk.size
+                val d = done
+                if (d % 100 < 4 || d == todo.size) {
+                    val batch = pending
+                    pending = HashMap()
+                    withContext(Dispatchers.Main) {
+                        detailsText = "READING SONG DETAILS… $d / ${todo.size}"
+                        applyUpdates(batch)
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                applyUpdates(pending)
+                val found = updated.values.count { it.durationMs > 0 }
+                detailsText = "READ DETAILS OF $found SONGS"
+            }
+        }
+    }
+
+    /** Puts updated song details into the library and the playlist, and saves them. */
+    private fun applyUpdates(m: Map<String, Track>) {
+        if (m.isEmpty()) return
+        allTracks = allTracks.map { m[it.uri] ?: it }
+        for (i in queue.indices) m[queue[i].uri]?.let { queue[i] = it }
+        val snapshot = allTracks
+        viewModelScope.launch(Dispatchers.IO) { Library.saveTracks(ctx, snapshot) }
     }
 
     // ---- Away access ----

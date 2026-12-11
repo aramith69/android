@@ -74,7 +74,7 @@ fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 LazyColumn {
                     items(rows) { (i, t) ->
                         TrackRow(
-                            i, t.display, Library.formatTime(t.durationMs),
+                            i, t.display, Library.lengthText(t.durationMs),
                             current = i == vm.currentIndex,
                             selected = t.uri in vm.selected,
                             modifier = Modifier.combinedClickable(

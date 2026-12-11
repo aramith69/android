@@ -691,6 +691,66 @@ object Nas {
         return spec.buildUpon().setUri(Uri.parse(url.toString())).build()
     }
 
+    /**
+     * Just the start of a NAS song: enough for its tags and length (the ID3 tag of an MP3,
+     * or the index of an M4A), not the music. Returns null if that would mean the whole file.
+     */
+    fun fetchHead(ctx: Context, path: String, max: Int = 3_000_000): ByteArray? {
+        val url = resolve(ctx, DataSpec(Uri.parse(trackUri(path)))).uri.toString()
+        client(ctx).newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) return null
+            val input = r.body?.byteStream() ?: return null
+            val out = java.io.ByteArrayOutputStream()
+            val tmp = ByteArray(16384)
+            fun readTo(target: Int): Boolean {
+                while (out.size() < target) {
+                    val n = input.read(tmp, 0, minOf(tmp.size, target - out.size()))
+                    if (n < 0) return false
+                    out.write(tmp, 0, n)
+                }
+                return true
+            }
+            readTo(65536)
+            repeat(6) {
+                val need = neededBytes(out.toByteArray())
+                if (need < 0) return null
+                if (need <= out.size()) return out.toByteArray()
+                if (need > max) return null
+                if (!readTo(need)) return out.toByteArray()
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /** How many bytes from the start hold the details; -1 if they're at the end of the file. */
+    private fun neededBytes(b: ByteArray): Int {
+        fun ascii(off: Int) = if (off + 4 <= b.size) String(b, off, 4, Charsets.ISO_8859_1) else ""
+        if (b.size >= 10 && ascii(0).startsWith("ID3")) {
+            val sz = ((b[6].toInt() and 0x7f) shl 21) or ((b[7].toInt() and 0x7f) shl 14) or
+                ((b[8].toInt() and 0x7f) shl 7) or (b[9].toInt() and 0x7f)
+            return sz + 10 + 8192
+        }
+        if (ascii(4) == "ftyp") {
+            var off = 0L
+            while (true) {
+                if (off + 8 > b.size) return (off + 8).toInt()
+                val i = off.toInt()
+                var size = ((b[i].toLong() and 0xff) shl 24) or ((b[i + 1].toLong() and 0xff) shl 16) or
+                    ((b[i + 2].toLong() and 0xff) shl 8) or (b[i + 3].toLong() and 0xff)
+                val type = ascii(i + 4)
+                if (size == 1L && i + 16 <= b.size) {
+                    size = 0L
+                    for (k in 0 until 8) size = (size shl 8) or (b[i + 8 + k].toLong() and 0xff)
+                }
+                if (type == "moov") return (off + size).toInt()
+                if (type == "mdat" || size < 8) return -1
+                off += size
+                if (off > Int.MAX_VALUE) return -1
+            }
+        }
+        return b.size
+    }
+
     // ---------- Helpers ----------
 
     private fun tag(xml: String, name: String): String? =

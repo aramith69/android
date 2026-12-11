@@ -138,6 +138,48 @@ object Library {
         return Track(f.uri, f.name, title ?: f.name, artist?.trim() ?: "", dur, f.size, folderUri)
     }
 
+    /** A song's length as m:ss, or --:-- when it isn't known yet. */
+    fun lengthText(ms: Long) = if (ms > 0) formatTime(ms) else "--:--"
+
+    /**
+     * Reads a NAS song's real title, artist and length from just the start of the file.
+     * Returns the track with a length of -1 if it couldn't be read (so it isn't tried again).
+     */
+    fun readNasDetails(ctx: Context, t: Track): Track {
+        val path = Uri.parse(t.uri).path ?: return t.copy(durationMs = -1)
+        val head = try {
+            com.aramith.shadowamp.nas.Nas.fetchHead(ctx, path)
+        } catch (e: Exception) {
+            null
+        } ?: return t.copy(durationMs = -1)
+        val ext = t.fileName.substringAfterLast('.', "bin").lowercase()
+        val tmp = File.createTempFile("probe", ".$ext", ctx.cacheDir)
+        var title: String? = null
+        var artist: String? = null
+        var dur = 0L
+        var bitrate = 0L
+        val r = MediaMetadataRetriever()
+        try {
+            tmp.writeBytes(head)
+            r.setDataSource(tmp.path)
+            title = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            bitrate = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+        } finally {
+            runCatching { r.release() }
+            tmp.delete()
+        }
+        // A constant-bitrate MP3 only reports the length of the part we read: work it out from the file size.
+        if (ext == "mp3" && bitrate > 0 && t.size > 0) dur = maxOf(dur, t.size * 8000 / bitrate)
+        return t.copy(
+            title = title?.takeIf { it.isNotBlank() }?.trim() ?: t.title,
+            artist = artist?.takeIf { it.isNotBlank() }?.trim() ?: t.artist,
+            durationMs = if (dur > 0) dur else -1
+        )
+    }
+
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "library.json")
 
     fun loadTracks(ctx: Context): List<Track> = try {
