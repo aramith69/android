@@ -209,7 +209,7 @@ object Nas {
         } catch (e: Exception) {
             p.edit().putBoolean("useRelay", before.onRelay).commit()
             cachedClient = null
-            "The relay opened, but the NAS didn't answer through it (${e.message ?: "unknown"})."
+            "The relay opened, but the NAS didn't answer ShadowAmp through it.\nRELAY: ${relayBase.take(300)}\nAPP GOT: ${relayProbe(ctx, relayBase, cookies)}"
         }
     }
 
@@ -467,6 +467,20 @@ object Nas {
     }
 
     @Volatile private var routeCheck = true
+
+    /** For diagnosis: what the relay sends back for the sign-in page, as status and the start of the reply. */
+    fun relayProbe(ctx: Context, relayBase: String, cookies: String?): String = try {
+        val url = (relayBase.trimEnd('/') + "/cgi-bin/authLogin.cgi").toHttpUrl()
+        val b = Request.Builder().url(url).header("User-Agent", DESKTOP_UA)
+        if (!cookies.isNullOrEmpty()) b.header("Cookie", cookies)
+        OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build()
+            .newCall(b.build()).execute().use { r ->
+                val body = (r.body?.string() ?: "").replace(Regex("\\s+"), " ").take(160)
+                "${r.code} ${r.header("Location")?.let { "→ $it " } ?: ""}$body"
+            }
+    } catch (e: Exception) {
+        "ERROR ${e.message ?: e.javaClass.simpleName}"
+    }
 
     /** Does the NAS answer on this route? (Just the sign-in page, no password sent.) */
     private fun reachable(ctx: Context): Boolean = try {

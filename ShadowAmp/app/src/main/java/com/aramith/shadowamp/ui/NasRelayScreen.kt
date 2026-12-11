@@ -51,6 +51,22 @@ private fun relayBaseOf(url: String): String? {
 fun NasRelayScreen(vm: PlayerViewModel) {
     var current by remember { mutableStateOf("") }
     var web by remember { mutableStateOf<WebView?>(null) }
+    var pageGot by remember { mutableStateOf("") }
+    // When the check fails, ask the page itself for the same thing, to compare with what the app got.
+    androidx.compose.runtime.LaunchedEffect(vm.relayMessage) {
+        val msg = vm.relayMessage ?: return@LaunchedEffect
+        val base = msg.substringAfter("RELAY: ", "").substringBefore("\n").trim()
+        if (base.isEmpty()) return@LaunchedEffect
+        val w = web ?: return@LaunchedEffect
+        pageGot = "PAGE: checking…"
+        w.evaluateJavascript(
+            "window.__sa='…';fetch('" + base + "/cgi-bin/authLogin.cgi',{credentials:'include'})" +
+                ".then(r=>r.text().then(t=>{window.__sa=r.status+' '+t.replace(/\\s+/g,' ').slice(0,160)}))" +
+                ".catch(e=>{window.__sa='ERROR '+e});", null
+        )
+        kotlinx.coroutines.delay(4000)
+        w.evaluateJavascript("String(window.__sa)") { v -> pageGot = "PAGE GOT: " + v.trim('"') }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ScreenHeader("AWAY ACCESS") { vm.nasScreen = "browse" }
         T(
@@ -58,7 +74,8 @@ fun NasRelayScreen(vm: PlayerViewModel) {
                 "You don't need to sign in to the NAS here.",
             12.sp, Pal.Muted, maxLines = 4
         )
-        vm.relayMessage?.let { T(it, 13.sp, Pal.Magenta, maxLines = 4) }
+        vm.relayMessage?.let { T(it, 12.sp, Pal.Magenta, maxLines = 12) }
+        if (pageGot.isNotEmpty()) T(pageGot, 12.sp, Pal.Cyan, maxLines = 6)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
