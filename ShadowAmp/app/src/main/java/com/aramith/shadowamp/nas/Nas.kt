@@ -730,6 +730,16 @@ object Nas {
                 ((b[8].toInt() and 0x7f) shl 7) or (b[9].toInt() and 0x7f)
             return sz + 10 + 8192
         }
+        if (ascii(0) == "fLaC") {
+            var off = 4
+            while (true) {
+                if (off + 4 > b.size) return off + 4
+                val hdr = b[off].toInt() and 0xff
+                val len = ((b[off + 1].toInt() and 0xff) shl 16) or ((b[off + 2].toInt() and 0xff) shl 8) or (b[off + 3].toInt() and 0xff)
+                off += 4 + len
+                if (hdr and 0x80 != 0) return off
+            }
+        }
         if (ascii(4) == "ftyp") {
             var off = 0L
             while (true) {

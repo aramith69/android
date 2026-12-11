@@ -482,7 +482,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (auto && (!onUnmeteredNetwork() || BuildConfig.IS_WATCH)) return
-        val todo = allTracks.filter { it.uri.startsWith(Nas.SCHEME + ":") && it.durationMs == 0L }
+        // Songs the previous reader gave up on (-1) get one more try with the new one.
+        val retryFailed = prefs.getInt("detailsVer", 0) < 2
+        val todo = allTracks.filter {
+            it.uri.startsWith(Nas.SCHEME + ":") && (it.durationMs == 0L || (retryFailed && it.durationMs < 0L))
+        }
         if (todo.isEmpty()) {
             if (!auto) detailsText = "ALL SONG DETAILS READ"
             return
@@ -512,6 +516,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 applyUpdates(pending)
                 val found = updated.values.count { it.durationMs > 0 }
                 detailsText = "READ DETAILS OF $found SONGS"
+                if (done >= todo.size) prefs.edit().putInt("detailsVer", 2).apply()
             }
         }
     }

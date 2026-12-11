@@ -152,6 +152,16 @@ object Library {
         } catch (e: Exception) {
             null
         } ?: return t.copy(durationMs = -1)
+        // ShadowAmp's own reader first: it copes with a file that stops after the details.
+        TagParser.parse(head, t.size)?.let { info ->
+            if (info.durationMs > 0 || info.title != null) {
+                return t.copy(
+                    title = info.title?.takeIf { it.isNotBlank() } ?: t.title,
+                    artist = info.artist?.takeIf { it.isNotBlank() } ?: t.artist,
+                    durationMs = if (info.durationMs > 0) info.durationMs else -1
+                )
+            }
+        }
         val ext = t.fileName.substringAfterLast('.', "bin").lowercase()
         val tmp = File.createTempFile("probe", ".$ext", ctx.cacheDir)
         var title: String? = null
