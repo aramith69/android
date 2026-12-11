@@ -81,6 +81,7 @@ object Nas {
 
     @Volatile private var sid: String? = null
     @Volatile private var sidAt = 0L
+    @Volatile private var triedStoredSid = false
     @Volatile private var cachedClient: OkHttpClient? = null
     @Volatile private var cachedFor = ""
 
@@ -103,7 +104,7 @@ object Nas {
 
     fun signOut(ctx: Context) {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        p.edit().remove("token").remove("pw").apply()
+        p.edit().remove("token").remove("pw").remove("sid").apply()
         invalidate()
     }
 
@@ -260,7 +261,9 @@ object Nas {
                 .addQueryParameter("user", user.trim())
                 .addQueryParameter("pwd", b64(password))
                 .addQueryParameter("remme", "1")
-                .apply { if (code.isNotBlank()) addQueryParameter("security_code", code.trim()) }
+                .addQueryParameter("serviceKey", "1")
+                .addQueryParameter("r", Math.random().toString())
+                .apply { if (code.isNotBlank()) addQueryParameter("security_code", code.trim().replace(" ", "")) }
                 .build()
             try {
                 val body = client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
@@ -268,7 +271,10 @@ object Nas {
                     tried.add("$port$via: something answered, but not the NAS sign-in")
                     continue
                 }
-                if (tag(body, "need_2sv") == "1") return LoginResult.Need2sv
+                if (tag(body, "need_2sv") == "1" && tag(body, "authPassed") != "1") {
+                    return if (code.isBlank()) LoginResult.Need2sv
+                    else LoginResult.Failed("The NAS didn't accept that code. Codes change every 30 seconds: type the newest one and tap CONNECT straight away.")
+                }
                 val newSid = tag(body, "authSid")
                 if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) {
                     return LoginResult.Failed(
@@ -284,6 +290,9 @@ object Nas {
                 if (target == h) e.putInt("port", port) else e.putInt("rport", port)
                 if (!token.isNullOrEmpty()) e.putString("token", encrypt(token)).remove("pw")
                 else e.putString("pw", encrypt(password)).remove("token")
+                // With 2-step verification the password alone can't sign in again, so keep the session too.
+                e.putString("sid", encrypt(newSid))
+                triedStoredSid = false
                 e.apply()
                 sid = newSid
                 sidAt = System.currentTimeMillis()
@@ -312,7 +321,18 @@ object Nas {
     @Synchronized
     fun ensureSid(ctx: Context): String {
         val now = System.currentTimeMillis()
-        sid?.let { if (now - sidAt < 10 * 60_000) return it }
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val hasToken = prefs.contains("token")
+        // Without a token (2-step verification), keep using the session until the NAS says it has ended.
+        sid?.let { if (!hasToken || now - sidAt < 10 * 60_000) return it }
+        if (sid == null && !triedStoredSid) {
+            triedStoredSid = true
+            prefs.getString("sid", null)?.let { decrypt(it) }?.let {
+                sid = it
+                sidAt = now
+                return it
+            }
+        }
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
         try {
             return tokenLogin(ctx, s)
@@ -359,12 +379,14 @@ object Nas {
         val body = client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
         val newSid = tag(body, "authSid")
         if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) {
+            if (tag(body, "need_2sv") == "1") throw AuthException("The NAS needs a new 2-step code: sign in again in Library › NAS folder.")
             if (body.contains("authPassed")) throw AuthException("The NAS sign-in has expired. Sign in again.")
             throw IOException("Unexpected answer from the NAS")
         }
         tag(body, "qtoken")?.takeIf { it.isNotEmpty() && it != token }?.let {
             p.edit().putString("token", encrypt(it)).apply()
         }
+        p.edit().putString("sid", encrypt(newSid)).apply()
         sid = newSid
         sidAt = now
         return newSid
