@@ -50,6 +50,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         AudioFx.load(this)
+        WatchNet.start(this)
 
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -131,6 +132,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(fadeTick)
+        WatchNet.stop(this)
         session?.run {
             player.release()
             release()

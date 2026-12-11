@@ -28,7 +28,11 @@ import androidx.media3.session.SessionToken
 import com.aramith.shadowamp.audio.AudioFx
 import com.aramith.shadowamp.nas.Nas
 import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheWriter
+import com.aramith.shadowamp.nas.NasCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -109,12 +113,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pollCount = 0
 
+    // ---- Watch ----
+    var watchStatus by mutableStateOf(""); private set
+    var watchBusy by mutableStateOf(false); private set
+    var fromPhoneAt by mutableLongStateOf(prefs.getLong("fromPhoneAt", 0L)); private set
+    var offlineText by mutableStateOf(""); private set
+    var savedBytes by mutableLongStateOf(0L); private set
+    private var offlineJob: Job? = null
+
     init {
         folders.addAll(Library.foldersFromJson(prefs.getString("folders", null)))
         allTracks = Library.loadTracks(app)
         libraryCount = enabledTracks().size
         restoreQueue()
         connect()
+        viewModelScope.launch { WatchSync.updates.collect { reloadFromPhone() } }
+        if (BuildConfig.IS_WATCH) {
+            WatchNet.start(app)
+            refreshSaved()
+        } else {
+            viewModelScope.launch {
+                val names = withContext(Dispatchers.IO) { WatchSync.watches(ctx) }
+                watchStatus = if (names.isEmpty()) "NO WATCH CONNECTED" else names.first().uppercase() + " · CONNECTED"
+            }
+        }
         viewModelScope.launch {
             while (isActive) {
                 poll()
@@ -418,6 +440,79 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
         }.getOrNull()
         queue.addAll(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+    }
+
+    // ---- Watch ----
+    /** Phone: send NAS sign-in, folders, songs, playlist and EQ to the watch. */
+    fun sendToWatch() {
+        if (watchBusy) return
+        watchBusy = true
+        watchStatus = "SENDING…"
+        saveQueue()
+        viewModelScope.launch {
+            watchStatus = withContext(Dispatchers.IO) { WatchSync.send(ctx) }
+            watchBusy = false
+        }
+    }
+
+    /** Watch: the phone sent new settings, so load them and start the playlist afresh. */
+    private fun reloadFromPhone() {
+        fromPhoneAt = prefs.getLong("fromPhoneAt", 0L)
+        eqOn = AudioFx.eqOn; eqAuto = AudioFx.autoPreamp; preamp = AudioFx.preampDb
+        for (i in 0 until 10) bands[i] = AudioFx.bands[i]
+        balance = AudioFx.balance; crossfade = AudioFx.crossfadeSec; replayGain = AudioFx.replayGainOn
+        preset = prefs.getString("preset", "FLAT") ?: "FLAT"
+        includeSubfolders = prefs.getBoolean("subfolders", true)
+        skipShort = prefs.getBoolean("skipShort", true)
+        folders.clear()
+        folders.addAll(Library.foldersFromJson(prefs.getString("folders", null)))
+        allTracks = Library.loadTracks(ctx)
+        libraryCount = enabledTracks().size
+        nasSignedIn = Nas.isSignedIn(ctx)
+        nasLabel = Nas.activeLabel(ctx)
+        val byUri = allTracks.associateBy { it.uri }
+        val saved = runCatching {
+            val arr = JSONArray(java.io.File(ctx.filesDir, "queue.json").readText())
+            List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
+        }.getOrNull()
+        replaceQueue(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+        controller?.let {
+            it.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
+            it.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_ALL)
+        }
+    }
+
+    /** Watch: download every NAS song in the playlist so it plays without signal. Tap again to stop. */
+    fun saveOffline() {
+        if (offlineJob?.isActive == true) {
+            offlineJob?.cancel()
+            offlineText = "STOPPED"
+            return
+        }
+        val items = queue.filter { it.uri.startsWith(Nas.SCHEME + ":") }
+        if (items.isEmpty()) {
+            offlineText = "NO NAS SONGS IN THE PLAYLIST"
+            return
+        }
+        offlineJob = viewModelScope.launch(Dispatchers.IO) {
+            val source = NasCache.writer(ctx)
+            var done = 0
+            for ((i, t) in items.withIndex()) {
+                if (!isActive) break
+                withContext(Dispatchers.Main) { offlineText = "SAVING ${i + 1} / ${items.size} · TAP TO STOP" }
+                val ok = runCatching { CacheWriter(source, DataSpec(Uri.parse(t.uri)), null, null).cache() }.isSuccess
+                if (ok) done++
+                if (i % 5 == 0) withContext(Dispatchers.Main) { refreshSaved() }
+            }
+            withContext(Dispatchers.Main) {
+                offlineText = "SAVED $done OF ${items.size} SONGS"
+                refreshSaved()
+            }
+        }
+    }
+
+    private fun refreshSaved() {
+        savedBytes = runCatching { NasCache.get(ctx).cacheSpace }.getOrDefault(0L)
     }
 
     // ---- NAS ----

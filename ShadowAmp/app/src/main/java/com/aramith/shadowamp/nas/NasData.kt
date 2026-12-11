@@ -16,6 +16,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.aramith.shadowamp.BuildConfig
 import java.io.File
 
 /** Sends phone files to the normal reader and NAS files (qnap://) through the NAS download, with a cache. */
@@ -52,16 +53,24 @@ class RoutingDataSource(private val local: DataSource, private val nas: DataSour
 object NasCache {
     @Volatile private var cache: SimpleCache? = null
 
-    /** Up to 1 GB of recently played NAS music is kept, so replays don't use mobile data. */
+    /** Recently played NAS music is kept (1 GB on the phone, 4 GB on the watch), so replays don't use data. */
     @Synchronized
     fun get(ctx: Context): SimpleCache = cache ?: SimpleCache(
         File(ctx.cacheDir, "nas-audio-2").also {
             // Songs cached by older versions may be damaged: remove that cache.
             File(ctx.cacheDir, "nas-audio").deleteRecursively()
         },
-        LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L),
+        LeastRecentlyUsedCacheEvictor((if (BuildConfig.IS_WATCH) 4L else 1L) * 1024L * 1024L * 1024L),
         StandaloneDatabaseProvider(ctx.applicationContext)
     ).also { cache = it }
+
+    /** A cache-filling reader, for saving songs for offline play. */
+    fun writer(ctx: Context): CacheDataSource {
+        val app = ctx.applicationContext
+        val http = OkHttpDataSource.Factory(Nas.callFactory(app))
+        val resolving = ResolvingDataSource.Factory(http) { spec -> Nas.resolve(app, spec) }
+        return CacheDataSource.Factory().setCache(get(app)).setUpstreamDataSourceFactory(resolving).createDataSource()
+    }
 
     fun factory(ctx: Context): DataSource.Factory {
         val app = ctx.applicationContext

@@ -116,6 +116,40 @@ object Nas {
         sidAt = 0L
     }
 
+    // ---------- Phone → watch ----------
+
+    /** The sign-in for the watch, readable (it is sent over the encrypted Wear OS link). */
+    fun exportForWatch(ctx: Context): JSONObject {
+        val o = JSONObject()
+        val s = settings(ctx) ?: return o
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        o.put("name", s.name).put("host", s.host).put("port", s.port).put("ssl", s.ssl).put("user", s.user)
+            .put("cert", s.certSha256).put("remote", s.remote).put("rport", s.remotePort)
+        p.getString("token", null)?.let { decrypt(it) }?.let { o.put("token", it) }
+        p.getString("pw", null)?.let { decrypt(it) }?.let { o.put("pw", it) }
+        (sid ?: p.getString("sid", null)?.let { decrypt(it) })?.let { o.put("sid", it) }
+        return o
+    }
+
+    /** On the watch: store the phone's sign-in, encrypted with the watch's own key. */
+    fun importFromPhone(ctx: Context, o: JSONObject) {
+        if (!o.has("host")) return
+        val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear()
+            .putString("name", o.optString("name", "NAS")).putString("host", o.optString("host"))
+            .putInt("port", o.optInt("port", 443)).putBoolean("ssl", o.optBoolean("ssl", true))
+            .putString("user", o.optString("user")).putString("cert", o.optString("cert"))
+            .putString("remote", o.optString("remote")).putInt("rport", o.optInt("rport", 0))
+            .putBoolean("useRemote", false).putBoolean("wifi", false)
+        o.optString("token").takeIf { it.isNotEmpty() }?.let { e.putString("token", encrypt(it)) }
+        o.optString("pw").takeIf { it.isNotEmpty() }?.let { e.putString("pw", encrypt(it)) }
+        o.optString("sid").takeIf { it.isNotEmpty() }?.let { e.putString("sid", encrypt(it)) }
+        e.commit()
+        invalidate()
+        triedStoredSid = false
+        needsSignIn = false
+        cachedClient = null
+    }
+
     // ---------- Connection ----------
 
     private fun base(s: Settings): HttpUrl.Builder =

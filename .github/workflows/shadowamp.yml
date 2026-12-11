@@ -32,13 +32,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ShadowAmp-apk
-          path: ShadowAmp/app/build/outputs/apk/release/*.apk
+          path: ShadowAmp/app/build/outputs/apk/*/release/*.apk
       - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk ../ShadowAmp.apk
+        run: |
+          cp app/build/outputs/apk/phone/release/app-phone-release.apk ../ShadowAmp.apk
+          cp app/build/outputs/apk/watch/release/app-watch-release.apk ../ShadowAmp-Watch.apk
       - name: Publish a release with the APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: shadowamp-build-${{ github.run_number }}
           name: ShadowAmp build ${{ github.run_number }}
-          files: ShadowAmp.apk
+          files: |
+            ShadowAmp.apk
+            ShadowAmp-Watch.apk
           make_latest: true

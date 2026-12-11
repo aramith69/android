@@ -12,8 +12,22 @@ android {
         applicationId = "com.aramith.shadowamp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+    }
+
+    // Phone and watch share the app ID and key, so the phone can send settings to the watch.
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+            buildConfigField("boolean", "IS_WATCH", "false")
+        }
+        create("watch") {
+            dimension = "device"
+            minSdk = 30
+            buildConfigField("boolean", "IS_WATCH", "true")
+        }
     }
 
     // One fixed key, so each new build installs over the last one.
@@ -45,6 +59,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     lint {
         checkReleaseBuilds = false
@@ -65,4 +80,5 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
 }
