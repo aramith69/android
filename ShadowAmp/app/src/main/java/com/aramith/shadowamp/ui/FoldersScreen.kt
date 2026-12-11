@@ -119,7 +119,8 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     T("RESCAN", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
                 }
                 Bevel({ vm.readSongDetails() }, Modifier.weight(1f).height(44.dp)) {
-                    T("READ SONG DETAILS", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                    T(if (vm.detailsRunning) "STOP READING" else "READ SONG DETAILS", 12.sp,
+                        if (vm.detailsRunning) Pal.Magenta else Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
                 }
             }
             if (vm.nasSignedIn) {

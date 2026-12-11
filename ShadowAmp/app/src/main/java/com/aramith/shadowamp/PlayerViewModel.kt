@@ -130,6 +130,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var fromPhoneAt by mutableLongStateOf(prefs.getLong("fromPhoneAt", 0L)); private set
     var offlineText by mutableStateOf(""); private set
     var detailsText by mutableStateOf(""); private set
+    var detailsRunning by mutableStateOf(false); private set
     private var detailsJob: Job? = null
     var savedBytes by mutableLongStateOf(0L); private set
     private var offlineJob: Job? = null
@@ -477,7 +478,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (detailsJob?.isActive == true) {
             if (!auto) {
                 detailsJob?.cancel()
-                detailsText = "STOPPED READING SONG DETAILS"
+                detailsRunning = false
+                detailsText = "STOPPED · TAP READ SONG DETAILS TO CARRY ON"
             }
             return
         }
@@ -491,6 +493,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (!auto) detailsText = "ALL SONG DETAILS READ"
             return
         }
+        detailsText = "READING SONG DETAILS… 0 / ${todo.size}"
+        detailsRunning = true
         detailsJob = viewModelScope.launch(Dispatchers.IO) {
             val updated = java.util.concurrent.ConcurrentHashMap<String, Track>()
             var done = 0
@@ -503,13 +507,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 for (r in results) { updated[r.uri] = r; pending[r.uri] = r }
                 done += chunk.size
                 val d = done
+                withContext(Dispatchers.Main) { detailsText = "READING SONG DETAILS… $d / ${todo.size}" }
                 if (d % 100 < 4 || d == todo.size) {
                     val batch = pending
                     pending = HashMap()
-                    withContext(Dispatchers.Main) {
-                        detailsText = "READING SONG DETAILS… $d / ${todo.size}"
-                        applyUpdates(batch)
-                    }
+                    withContext(Dispatchers.Main) { applyUpdates(batch) }
                 }
             }
             withContext(Dispatchers.Main) {
@@ -517,6 +519,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val found = updated.values.count { it.durationMs > 0 }
                 detailsText = "READ DETAILS OF $found SONGS"
                 if (done >= todo.size) prefs.edit().putInt("detailsVer", 2).apply()
+                detailsRunning = false
             }
         }
     }
