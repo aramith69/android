@@ -325,6 +325,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val failed = ArrayList<MusicFolder>()
+                val failReasons = ArrayList<String>()
                 val found = targets.mapNotNull { f ->
                     try {
                         val files = if (f.uri.startsWith(Nas.SCHEME + ":")) Nas.listAudio(ctx, Uri.parse(f.uri).path ?: "/", recursive) { dirs, songs ->
@@ -334,13 +335,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         f to files
                     } catch (e: Exception) {
                         failed.add(f)
+                        failReasons.add("${f.name}: ${e.message ?: e.javaClass.simpleName}")
                         null
                     }
                 }
                 withContext(Dispatchers.Main) {
                     scanTotal = found.sumOf { it.second.size }
                     scanMessage = if (failed.isEmpty()) null
-                    else "COULDN'T REACH: " + failed.joinToString(", ") { it.name.uppercase() } + " · KEPT THE LAST LIST"
+                    else "COULDN'T READ " + failReasons.joinToString(" / ").uppercase() + " · KEPT THE LAST LIST"
                 }
                 val tracks = ArrayList<Track>()
                 // A folder we couldn't reach (NAS offline) keeps what it had last time.

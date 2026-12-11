@@ -50,7 +50,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     else -> "LIBRARY UP TO DATE"
                 }
                 T(status, 18.sp, if (vm.scanning) Pal.Magenta else Pal.Cyan, lcd = true)
-                vm.scanMessage?.let { T(it, 16.sp, Pal.Magenta, lcd = true, maxLines = 3) }
+                vm.scanMessage?.let { T(it, 16.sp, Pal.Magenta, lcd = true, maxLines = 8) }
                 val frac = when {
                     !vm.scanning -> if (vm.folders.isEmpty()) 0f else 1f
                     vm.scanTotal == 0 -> 0.05f
