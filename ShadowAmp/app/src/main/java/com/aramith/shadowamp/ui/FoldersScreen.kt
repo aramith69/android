@@ -111,8 +111,8 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
         }
 
         Panel("OPTIONS", Modifier.padding(bottom = 4.dp), gap = 2.dp) {
-            OptionRow("Include subfolders", vm.includeSubfolders) { vm.setIncludeSubfolders(!vm.includeSubfolders) }
-            OptionRow("Skip clips under 30 seconds", vm.skipShort) { vm.setSkipShort(!vm.skipShort) }
+            OptionRow("Include subfolders", vm.includeSubfolders) { vm.changeIncludeSubfolders(!vm.includeSubfolders) }
+            OptionRow("Skip clips under 30 seconds", vm.skipShort) { vm.changeSkipShort(!vm.skipShort) }
             T("MP3 · FLAC · OGG · OPUS · M4A · AAC · WAV  ·  rescan after changing options", 15.sp, Pal.Muted, lcd = true, maxLines = 2)
         }
     }

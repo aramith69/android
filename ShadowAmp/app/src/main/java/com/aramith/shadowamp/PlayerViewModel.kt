@@ -268,12 +268,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         applyLibrary()
     }
 
-    fun setIncludeSubfolders(on: Boolean) {
+    fun changeIncludeSubfolders(on: Boolean) {
         includeSubfolders = on
         prefs.edit().putBoolean("subfolders", on).apply()
     }
 
-    fun setSkipShort(on: Boolean) {
+    fun changeSkipShort(on: Boolean) {
         skipShort = on
         prefs.edit().putBoolean("skipShort", on).apply()
     }
@@ -372,21 +372,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun setBand(i: Int, v: Float) {
         bands[i] = v
         AudioFx.bands = bands.toFloatArray()
-        setPreset("")
+        rememberPreset("")
         fxChanged()
     }
     fun applyPreset(name: String) {
         val values = PRESETS[name] ?: return
         for (i in 0 until 10) bands[i] = values[i]
         AudioFx.bands = values.copyOf()
-        setPreset(name)
+        rememberPreset(name)
         fxChanged()
     }
     fun resetEq() {
         setPreampDb(0f)
         applyPreset("FLAT")
     }
-    private fun setPreset(name: String) {
+    private fun rememberPreset(name: String) {
         preset = name
         prefs.edit().putString("preset", name).apply()
     }
