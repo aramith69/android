@@ -24,6 +24,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.security.KeyStore
@@ -39,6 +41,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
@@ -196,7 +199,7 @@ object Nas {
     }
 
     /** Reads the certificate the NAS presents, without trusting it, so the person can decide. */
-    private fun fetchCertSha(host: String, port: Int, network: Network?): String? {
+    private fun fetchCert(host: String, port: Int, network: Network?): Pair<String?, String> {
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
@@ -205,17 +208,17 @@ object Nas {
         return try {
             val sc = SSLContext.getInstance("TLS")
             sc.init(null, arrayOf(tm), SecureRandom())
-            val cb = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS)
-                .sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { _, _ -> true }
-            if (network != null) cb.socketFactory(network.socketFactory)
-            val c = cb.build()
-            val url = HttpUrl.Builder().scheme("https").host(host).port(port).build()
-            c.newCall(Request.Builder().url(url).head().build()).execute().use { r ->
-                val cert = r.handshake?.peerCertificates?.firstOrNull() as? X509Certificate
-                cert?.let { sha256(it.encoded) }
+            val raw = network?.socketFactory?.createSocket() ?: Socket()
+            raw.connect(InetSocketAddress(host, port), 5000)
+            raw.soTimeout = 8000
+            val ssl = sc.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+            ssl.use {
+                it.startHandshake()
+                val cert = it.session.peerCertificates.firstOrNull()
+                (cert?.let { c -> sha256(c.encoded) }) to "no certificate"
             }
         } catch (e: Exception) {
-            null
+            null to (e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -287,11 +290,13 @@ object Nas {
                 cachedClient = null
                 return LoginResult.Ok
             } catch (e: SSLException) {
+                var detail = e.message ?: e.javaClass.simpleName
                 if (ssl && pin.isEmpty()) {
-                    val sha = fetchCertSha(target, port, route)
+                    val (sha, why) = fetchCert(target, port, route)
                     if (sha != null) return LoginResult.Untrusted(pretty(sha), sha)
+                    detail += " / reading certificate: $why"
                 }
-                tried.add("$port$via: secure connection failed")
+                tried.add("$port$via: secure connection failed ($detail)")
             } catch (e: IOException) {
                 tried.add("$port$via: ${reason(e)}")
             }
