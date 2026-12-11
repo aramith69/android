@@ -67,6 +67,11 @@ object RelayRefresher {
                             latch.countDown()
                             return
                         }
+                        // On home Wi-Fi QNAP sends us to the home address, which the VPN blocks: stop at once.
+                        if (isHomeAddress(Uri.parse(url).host ?: "")) {
+                            latch.countDown()
+                            return
+                        }
                         relayBaseOf(url)?.let {
                             found = it
                             latch.countDown()
@@ -78,7 +83,7 @@ object RelayRefresher {
                 latch.countDown()
             }
         }
-        latch.await(40, TimeUnit.SECONDS)
+        latch.await(25, TimeUnit.SECONDS)
         main.post {
             web?.stopLoading()
             web?.destroy()

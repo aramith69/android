@@ -536,10 +536,18 @@ object Nas {
         if (RelayRefresher.needsAccountSignIn) {
             throw IOException("The QNAP relay needs your QNAP account again: Library › NAS FOLDER › REDO (with Wi-Fi off)")
         }
+        if (onWifi(ctx) && s.relay.isNotEmpty()) {
+            throw IOException("Can't reach the NAS on this Wi-Fi. If NordVPN is on, add ShadowAmp to its split tunneling (or turn it off at home)")
+        }
         throw IOException("Can't reach the NAS at home" +
             (if (s.remote.isNotEmpty()) ", away" else "") +
             (if (s.relay.isNotEmpty()) " or through the QNAP relay" else ". Set up away access in Library › NAS folder"))
     }
+
+    private fun onWifi(ctx: Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.allNetworks.any { n -> cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+    }.getOrDefault(false)
 
     private fun setRoute(p: android.content.SharedPreferences, route: String, port: Int) {
         val e = p.edit().putBoolean("useRemote", route == "remote").putBoolean("useRelay", route == "relay")
