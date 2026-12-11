@@ -64,7 +64,8 @@ fun NasLoginScreen(vm: PlayerViewModel) {
                 }
             }
 
-            vm.nasError?.let { T(it, 13.sp, Pal.Magenta, maxLines = 4) }
+            vm.nasError?.let { T(it, 13.sp, Pal.Magenta, maxLines = 30) }
+            if (vm.nasBusy && vm.nasProgress.isNotEmpty()) T(vm.nasProgress, 18.sp, Pal.Cyan, lcd = true, maxLines = 2)
 
             Bevel({ vm.nasLogin() }, Modifier.fillMaxWidth().height(50.dp)) {
                 T(if (vm.nasBusy) "CONNECTING…" else "CONNECT", 13.sp, Pal.Cyan, FontWeight.Bold, spacing = 2.sp)

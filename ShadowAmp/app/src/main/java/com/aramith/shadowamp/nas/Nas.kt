@@ -155,10 +155,11 @@ object Nas {
         }
     }
 
-    private fun buildClient(ssl: Boolean, pinSha: String, host: String, network: Network? = null): OkHttpClient {
+    private fun buildClient(ssl: Boolean, pinSha: String, host: String, network: Network? = null, probe: Boolean = false): OkHttpClient {
         val b = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(if (probe) 4 else 6, TimeUnit.SECONDS)
+            .readTimeout(if (probe) 8 else 30, TimeUnit.SECONDS)
+        if (probe) b.callTimeout(9, TimeUnit.SECONDS)
         if (network != null) {
             b.socketFactory(network.socketFactory)
             b.dns(object : Dns {
@@ -222,7 +223,8 @@ object Nas {
 
     fun login(
         ctx: Context, name: String, host: String, remoteHost: String, portText: String, ssl: Boolean,
-        user: String, password: String, code: String, trustSha: String?
+        user: String, password: String, code: String, trustSha: String?,
+        progress: (String) -> Unit = {}
     ): LoginResult {
         val h = clean(host)
         val r = clean(remoteHost)
@@ -234,13 +236,22 @@ object Nas {
         var lastError = ""
         val wifi = wifiNetwork(ctx)
         // Local address directly, then over the Wi-Fi itself (around a VPN), then the remote address.
+        // On Wi-Fi: straight over the Wi-Fi first (gets around a VPN), then the normal route, then the away address.
+        // On mobile data: the away address first, as the home address can't work there.
         val routes = ArrayList<Triple<String, Network?, String>>()
-        routes.add(Triple(h, null, ""))
-        if (wifi != null) routes.add(Triple(h, wifi, " over Wi-Fi"))
-        if (r.isNotEmpty() && !r.equals(h, true)) routes.add(Triple(r, null, ""))
+        val hasRemote = r.isNotEmpty() && !r.equals(h, true)
+        if (wifi != null) {
+            routes.add(Triple(h, wifi, " over Wi-Fi"))
+            routes.add(Triple(h, null, " (normal route)"))
+            if (hasRemote) routes.add(Triple(r, null, ""))
+        } else {
+            if (hasRemote) routes.add(Triple(r, null, ""))
+            routes.add(Triple(h, null, ""))
+        }
         for ((target, route, via0) in routes) for (port in ports) {
             val via = if (target == h) via0 else " ($target)"
-            val client = buildClient(ssl, pin, target, route)
+            progress("TRYING ${target.uppercase()} : $port${via.uppercase()}")
+            val client = buildClient(ssl, pin, target, route, probe = true)
             val url = HttpUrl.Builder().scheme(if (ssl) "https" else "http").host(target).port(port)
                 .addPathSegments("cgi-bin/authLogin.cgi")
                 .addQueryParameter("user", user.trim())
@@ -287,7 +298,9 @@ object Nas {
         }
         if (lastError.isNotEmpty()) tried.add(lastError)
         val hint = if (!ssl) "" else " If Qfile connects with SSL off, or uses a different port, enter that port above."
-        return LoginResult.Failed("Couldn't reach the NAS.\n" + tried.joinToString("\n") + "\n$hint".trimEnd())
+        val vpnHint = if (wifi != null && tried.any { it.contains("normal route") && it.contains("timed out") })
+            "\nThe home address times out through the VPN. In your VPN app, allow local network (LAN) access or exclude ShadowAmp." else ""
+        return LoginResult.Failed("Couldn't reach the NAS.\n" + tried.joinToString("\n") + vpnHint + "\n$hint".trimEnd())
     }
 
     /** A valid session id, signing in again with the saved token when needed. */

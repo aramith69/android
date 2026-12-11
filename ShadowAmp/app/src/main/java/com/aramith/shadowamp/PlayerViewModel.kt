@@ -79,6 +79,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasScreen by mutableStateOf<String?>(null)   // "login" or "browse"
     var nasBusy by mutableStateOf(false); private set
     var nasError by mutableStateOf<String?>(null); private set
+    var nasProgress by mutableStateOf(""); private set
     var nasNeedCode by mutableStateOf(false); private set
     var nasCertPrompt by mutableStateOf<String?>(null); private set
     private var nasCertSha: String? = null
@@ -426,9 +427,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val trust = nasCertSha
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust)
+                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust) { msg ->
+                    viewModelScope.launch { nasProgress = msg }
+                }
             }
             nasBusy = false
+            nasProgress = ""
             when (r) {
                 is Nas.LoginResult.Ok -> {
                     nasPassword = ""
