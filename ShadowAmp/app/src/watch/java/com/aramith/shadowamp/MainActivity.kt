@@ -120,6 +120,31 @@ fun WatchApp(vm: PlayerViewModel) {
     }
 }
 
+/**
+ * Shows [content] at full size if it fits, otherwise shrinks it evenly until it does,
+ * so nothing is cut off on smaller or rounder screens.
+ */
+@Composable
+private fun FitToScreen(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val p = measurables.first().measure(
+            constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity)
+        )
+        val s = if (constraints.hasBoundedHeight && p.height > constraints.maxHeight) {
+            constraints.maxHeight.toFloat() / p.height
+        } else 1f
+        val w = if (constraints.hasBoundedWidth) constraints.maxWidth else p.width
+        val h = if (constraints.hasBoundedHeight) constraints.maxHeight else p.height
+        layout(w, h) {
+            p.placeWithLayer((w - p.width) / 2, 0) {
+                scaleX = s
+                scaleY = s
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+            }
+        }
+    }
+}
+
 /** Turns the touch bezel (rotary input) into steps while this screen is showing. */
 @Composable
 private fun Modifier.bezel(active: Boolean, onStep: (Int) -> Unit): Modifier {
@@ -177,10 +202,11 @@ private fun WatchPlayer(vm: PlayerViewModel, active: Boolean) {
             drawArc(Pal.Panel, 0f, 360f, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w))
             drawArc(Pal.Magenta, -90f, 360f * frac, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
         }
+        FitToScreen(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 26.dp)) {
         Column(
-            Modifier.fillMaxSize().padding(top = 26.dp),
+            Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row {
                 T("SHADOW", 11.sp, Pal.Text, FontWeight.Bold, spacing = 3.sp)
@@ -201,11 +227,11 @@ private fun WatchPlayer(vm: PlayerViewModel, active: Boolean) {
                 WatchSpectrum(vm.isPlaying)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundButton(46.dp, "Previous track", { vm.previous() }) { Ico(Icons.Prev, Pal.Text, 20.dp) }
-                RoundButton(62.dp, if (vm.isPlaying) "Pause" else "Play", { vm.playPause() }) {
+                RoundButton(44.dp, "Previous track", { vm.previous() }) { Ico(Icons.Prev, Pal.Text, 20.dp) }
+                RoundButton(58.dp, if (vm.isPlaying) "Pause" else "Play", { vm.playPause() }) {
                     if (vm.isPlaying) Ico(Icons.Pause, Pal.Cyan, 28.dp, 2.4f) else Ico(Icons.Play, Pal.Cyan, 28.dp)
                 }
-                RoundButton(46.dp, "Next track", { vm.next() }) { Ico(Icons.Next, Pal.Text, 20.dp) }
+                RoundButton(44.dp, "Next track", { vm.next() }) { Ico(Icons.Next, Pal.Text, 20.dp) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoundButton(38.dp, "Shuffle ${if (vm.shuffle) "on" else "off"}", { vm.toggleShuffle() }) {
@@ -219,6 +245,7 @@ private fun WatchPlayer(vm: PlayerViewModel, active: Boolean) {
                 }
                 RoundButton(38.dp, "Repeat mode", { vm.cycleRepeat() }) { Ico(Icons.Repeat, repColor, 16.dp) }
             }
+        }
         }
     }
 }
@@ -256,7 +283,7 @@ private fun WatchPlaylist(vm: PlayerViewModel, active: Boolean) {
         if (active && vm.currentIndex >= 0) list.scrollToItem(max(0, vm.currentIndex - 1))
     }
     Column(
-        Modifier.fillMaxSize().padding(top = 26.dp).bezel(active) { d ->
+        Modifier.fillMaxSize().padding(top = 18.dp).bezel(active) { d ->
             scope.launch { list.animateScrollBy(d * 120f) }
         },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -310,10 +337,11 @@ private fun WatchPlaylist(vm: PlayerViewModel, active: Boolean) {
 private fun WatchEq(vm: PlayerViewModel) {
     var sel by remember { mutableIntStateOf(6) }
     val names = remember { PlayerViewModel.PRESETS.keys.toList() }
+    FitToScreen(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 26.dp)) {
     Column(
-        Modifier.fillMaxSize().padding(top = 24.dp),
+        Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         T("EQUALIZER", 11.sp, Pal.Muted, FontWeight.Bold, spacing = 3.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -353,6 +381,7 @@ private fun WatchEq(vm: PlayerViewModel) {
             RoundButton(46.dp, "Raise this band", { vm.setBand(sel, (v + 1f).coerceAtMost(12f)) }) { Ico(Icons.Plus, Pal.Magenta, 18.dp, 2.4f) }
         }
     }
+    }
 }
 
 // ---------------- Library ----------------
@@ -360,9 +389,9 @@ private fun WatchEq(vm: PlayerViewModel) {
 @Composable
 private fun WatchLibrary(vm: PlayerViewModel) {
     Column(
-        Modifier.fillMaxSize().padding(top = 26.dp),
+        Modifier.fillMaxSize().padding(top = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         T("LIBRARY", 11.sp, Pal.Muted, FontWeight.Bold, spacing = 3.sp)
         LcdBox(Modifier.fillMaxWidth(0.7f), padding = 6.dp) {
