@@ -3,6 +3,9 @@
 package com.aramith.shadowamp.nas
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -12,12 +15,17 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import com.aramith.shadowamp.FoundFile
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -28,8 +36,10 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
+import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -45,8 +55,14 @@ object Nas {
         val port: Int,
         val ssl: Boolean,
         val user: String,
-        val certSha256: String
-    )
+        val certSha256: String,
+        val remote: String,
+        val remotePort: Int,
+        val useRemote: Boolean
+    ) {
+        val activeHost: String get() = if (useRemote && remote.isNotEmpty()) remote else host
+        val activePort: Int get() = if (useRemote && remote.isNotEmpty()) remotePort else port
+    }
 
     data class Entry(val name: String, val path: String, val isFolder: Boolean, val size: Long)
 
@@ -72,7 +88,8 @@ object Nas {
         val host = p.getString("host", null) ?: return null
         return Settings(
             p.getString("name", "NAS") ?: "NAS", host, p.getInt("port", 443),
-            p.getBoolean("ssl", true), p.getString("user", "") ?: "", p.getString("cert", "") ?: ""
+            p.getBoolean("ssl", true), p.getString("user", "") ?: "", p.getString("cert", "") ?: "",
+            p.getString("remote", "") ?: "", p.getInt("rport", 0), p.getBoolean("useRemote", false)
         )
     }
 
@@ -95,16 +112,39 @@ object Nas {
     // ---------- Connection ----------
 
     private fun base(s: Settings): HttpUrl.Builder =
-        HttpUrl.Builder().scheme(if (s.ssl) "https" else "http").host(s.host).port(s.port)
+        HttpUrl.Builder().scheme(if (s.ssl) "https" else "http").host(s.activeHost).port(s.activePort)
 
     fun client(ctx: Context): OkHttpClient {
         val s = settings(ctx)
-        val key = "${s?.host}|${s?.ssl}|${s?.certSha256}"
+        val wifi = if (s != null && !s.useRemote &&
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("wifi", false)) wifiNetwork(ctx) else null
+        val key = "${s?.activeHost}|${s?.ssl}|${s?.certSha256}|$wifi"
         cachedClient?.let { if (cachedFor == key) return it }
-        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.host ?: "")
+        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.activeHost ?: "", wifi)
         cachedClient = c
         cachedFor = key
         return c
+    }
+
+    /** The phone's Wi-Fi connection itself, so the NAS on the home network can be reached around a VPN. */
+    private fun wifiNetwork(ctx: Context): Network? {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return null
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.firstOrNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+    }
+
+    private fun reason(e: Exception): String {
+        val m = e.message ?: ""
+        return when {
+            e is SocketTimeoutException -> "no answer (timed out)"
+            e is NoRouteToHostException || m.contains("EHOSTUNREACH") || m.contains("ENETUNREACH") -> "can't reach that address from this network"
+            m.contains("ECONNREFUSED") -> "port closed"
+            e is ConnectException -> "couldn't connect"
+            else -> m.ifEmpty { e.javaClass.simpleName }
+        }
     }
 
     /** Lets the player use whatever the current NAS settings are, even after a new sign-in. */
@@ -115,30 +155,47 @@ object Nas {
         }
     }
 
-    private fun buildClient(ssl: Boolean, pinSha: String, host: String): OkHttpClient {
+    private fun buildClient(ssl: Boolean, pinSha: String, host: String, network: Network? = null): OkHttpClient {
         val b = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+        if (network != null) {
+            b.socketFactory(network.socketFactory)
+            b.dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = network.getAllByName(hostname).toList()
+            })
+        }
         if (ssl && pinSha.isNotEmpty()) {
-            // The NAS uses its own certificate: accept exactly the one the person chose to trust.
+            // Accept a normally trusted certificate (e.g. the myQNAPcloud one), or exactly
+            // the NAS's own certificate that the person chose to trust.
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            tmf.init(null as KeyStore?)
+            val system = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
             val tm = object : X509TrustManager {
                 override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
                 override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                    if (chain.isEmpty() || sha256(chain[0].encoded) != pinSha) {
+                    if (chain.isNotEmpty() && sha256(chain[0].encoded) == pinSha) return
+                    try {
+                        system.checkServerTrusted(chain, authType)
+                    } catch (e: CertificateException) {
                         throw CertificateException("The NAS certificate has changed")
                     }
                 }
-                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+                override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
             }
             val sc = SSLContext.getInstance("TLS")
             sc.init(null, arrayOf(tm), SecureRandom())
-            b.sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { h, _ -> h.equals(host, ignoreCase = true) }
+            val normal = HttpsURLConnection.getDefaultHostnameVerifier()
+            b.sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { h, session ->
+                val leaf = runCatching { session.peerCertificates.firstOrNull()?.encoded }.getOrNull()
+                (leaf != null && sha256(leaf) == pinSha) || normal.verify(h, session)
+            }
         }
         return b.build()
     }
 
     /** Reads the certificate the NAS presents, without trusting it, so the person can decide. */
-    private fun fetchCertSha(host: String, port: Int): String? {
+    private fun fetchCertSha(host: String, port: Int, network: Network?): String? {
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
@@ -147,8 +204,10 @@ object Nas {
         return try {
             val sc = SSLContext.getInstance("TLS")
             sc.init(null, arrayOf(tm), SecureRandom())
-            val c = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
-                .sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { _, _ -> true }.build()
+            val cb = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS)
+                .sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { _, _ -> true }
+            if (network != null) cb.socketFactory(network.socketFactory)
+            val c = cb.build()
             val url = HttpUrl.Builder().scheme("https").host(host).port(port).build()
             c.newCall(Request.Builder().url(url).head().build()).execute().use { r ->
                 val cert = r.handshake?.peerCertificates?.firstOrNull() as? X509Certificate
@@ -162,18 +221,27 @@ object Nas {
     // ---------- Sign-in ----------
 
     fun login(
-        ctx: Context, name: String, host: String, portText: String, ssl: Boolean,
+        ctx: Context, name: String, host: String, remoteHost: String, portText: String, ssl: Boolean,
         user: String, password: String, code: String, trustSha: String?
     ): LoginResult {
-        val h = host.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+        val h = clean(host)
+        val r = clean(remoteHost)
         if (h.isEmpty() || user.isBlank() || password.isEmpty()) return LoginResult.Failed("Fill in the address, user name and password.")
         val ports = portText.trim().toIntOrNull()?.let { listOf(it) }
             ?: if (ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
         val pin = trustSha ?: ""
-        var lastError = "Couldn't reach the NAS. Check the address, and on mobile data that your VPN is on."
-        for (port in ports) {
-            val client = buildClient(ssl, pin, h)
-            val url = HttpUrl.Builder().scheme(if (ssl) "https" else "http").host(h).port(port)
+        val tried = ArrayList<String>()
+        var lastError = ""
+        val wifi = wifiNetwork(ctx)
+        // Local address directly, then over the Wi-Fi itself (around a VPN), then the remote address.
+        val routes = ArrayList<Triple<String, Network?, String>>()
+        routes.add(Triple(h, null, ""))
+        if (wifi != null) routes.add(Triple(h, wifi, " over Wi-Fi"))
+        if (r.isNotEmpty() && !r.equals(h, true)) routes.add(Triple(r, null, ""))
+        for ((target, route, via0) in routes) for (port in ports) {
+            val via = if (target == h) via0 else " ($target)"
+            val client = buildClient(ssl, pin, target, route)
+            val url = HttpUrl.Builder().scheme(if (ssl) "https" else "http").host(target).port(port)
                 .addPathSegments("cgi-bin/authLogin.cgi")
                 .addQueryParameter("user", user.trim())
                 .addQueryParameter("pwd", b64(password))
@@ -183,7 +251,7 @@ object Nas {
             try {
                 val body = client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
                 if (!body.contains("authPassed") && !body.contains("authSid")) {
-                    lastError = "Something answered at port $port, but it isn't the NAS sign-in."
+                    tried.add("$port$via: something answered, but not the NAS sign-in")
                     continue
                 }
                 if (tag(body, "need_2sv") == "1") return LoginResult.Need2sv
@@ -195,8 +263,11 @@ object Nas {
                 }
                 val token = tag(body, "qtoken")
                 val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putString("name", name.ifBlank { "NAS" }).putString("host", h).putInt("port", port)
+                    .putString("name", name.ifBlank { "NAS" }).putString("host", h).putString("remote", r)
+                    .putBoolean("useRemote", target != h)
                     .putBoolean("ssl", ssl).putString("user", user.trim()).putString("cert", pin)
+                    .putBoolean("wifi", route != null)
+                if (target == h) e.putInt("port", port) else e.putInt("rport", port)
                 if (!token.isNullOrEmpty()) e.putString("token", encrypt(token)).remove("pw")
                 else e.putString("pw", encrypt(password)).remove("token")
                 e.apply()
@@ -206,15 +277,17 @@ object Nas {
                 return LoginResult.Ok
             } catch (e: SSLException) {
                 if (ssl && pin.isEmpty()) {
-                    val sha = fetchCertSha(h, port)
+                    val sha = fetchCertSha(target, port, route)
                     if (sha != null) return LoginResult.Untrusted(pretty(sha), sha)
                 }
-                lastError = "Secure connection failed: ${e.message ?: "certificate problem"}"
+                tried.add("$port$via: secure connection failed")
             } catch (e: IOException) {
-                lastError = "Couldn't reach the NAS (${e.message ?: "no answer"}). On mobile data, check your VPN is on."
+                tried.add("$port$via: ${reason(e)}")
             }
         }
-        return LoginResult.Failed(lastError)
+        if (lastError.isNotEmpty()) tried.add(lastError)
+        val hint = if (!ssl) "" else " If Qfile connects with SSL off, or uses a different port, enter that port above."
+        return LoginResult.Failed("Couldn't reach the NAS.\n" + tried.joinToString("\n") + "\n$hint".trimEnd())
     }
 
     /** A valid session id, signing in again with the saved token when needed. */
@@ -223,10 +296,43 @@ object Nas {
         val now = System.currentTimeMillis()
         sid?.let { if (now - sidAt < 10 * 60_000) return it }
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        try {
+            return tokenLogin(ctx, s)
+        } catch (e: AuthException) {
+            throw e
+        } catch (e: IOException) {
+            // Moved between home Wi-Fi and mobile data: try the other address.
+            if (s.remote.isEmpty()) throw e
+            val other = !s.useRemote
+            val otherHost = if (other) s.remote else s.host
+            val known = if (other) s.remotePort else s.port
+            val ports = (listOf(known) + if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)).filter { it > 0 }.distinct()
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            for (port in ports) {
+                p.edit().putBoolean("useRemote", other).putInt(if (other) "rport" else "port", port).commit()
+                cachedClient = null
+                try {
+                    return tokenLogin(ctx, settings(ctx)!!)
+                } catch (e2: AuthException) {
+                    throw e2
+                } catch (e2: IOException) {
+                    // try the next port
+                }
+            }
+            p.edit().putBoolean("useRemote", s.useRemote).putInt(if (other) "rport" else "port", known).commit()
+            cachedClient = null
+            throw IOException("Couldn't reach the NAS at ${s.host}" + if (s.remote.isNotEmpty()) " or $otherHost" else "")
+        }
+    }
+
+    class AuthException(message: String) : IOException(message)
+
+    private fun tokenLogin(ctx: Context, s: Settings): String {
+        val now = System.currentTimeMillis()
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val token = p.getString("token", null)?.let { decrypt(it) }
         val pw = p.getString("pw", null)?.let { decrypt(it) }
-        if (token == null && pw == null) throw IOException("Sign in to the NAS again")
+        if (token == null && pw == null) throw AuthException("Sign in to the NAS again")
         val url = base(s).addPathSegments("cgi-bin/authLogin.cgi")
             .addQueryParameter("user", s.user)
             .addQueryParameter("remme", "1")
@@ -234,7 +340,10 @@ object Nas {
             .build()
         val body = client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
         val newSid = tag(body, "authSid")
-        if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) throw IOException("The NAS sign-in has expired. Sign in again.")
+        if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) {
+            if (body.contains("authPassed")) throw AuthException("The NAS sign-in has expired. Sign in again.")
+            throw IOException("Unexpected answer from the NAS")
+        }
         tag(body, "qtoken")?.takeIf { it.isNotEmpty() && it != token }?.let {
             p.edit().putString("token", encrypt(it)).apply()
         }
@@ -351,6 +460,13 @@ object Nas {
     private fun tag(xml: String, name: String): String? =
         Regex("<$name>\\s*(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?\\s*</$name>", RegexOption.DOT_MATCHES_ALL)
             .find(xml)?.groupValues?.get(1)?.trim()
+
+    private fun clean(s: String) = s.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+
+    fun activeLabel(ctx: Context): String {
+        val s = settings(ctx) ?: return ""
+        return "${s.name} · ${s.activeHost}"
+    }
 
     private fun b64(s: String) = Base64.encodeToString(s.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
 

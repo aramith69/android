@@ -83,11 +83,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasCertPrompt by mutableStateOf<String?>(null); private set
     private var nasCertSha: String? = null
     var nasSignedIn by mutableStateOf(Nas.isSignedIn(app)); private set
-    var nasLabel by mutableStateOf(Nas.settings(app)?.let { "${it.name} · ${it.host}" } ?: ""); private set
+    var nasLabel by mutableStateOf(Nas.activeLabel(app)); private set
     var nasPath by mutableStateOf<String?>(null); private set
     val nasEntries = mutableStateListOf<Nas.Entry>()
     var nasName by mutableStateOf(Nas.settings(app)?.name ?: "My NAS")
     var nasHost by mutableStateOf(Nas.settings(app)?.host ?: "")
+    var nasRemote by mutableStateOf(Nas.settings(app)?.remote ?: "")
     var nasUser by mutableStateOf(Nas.settings(app)?.user ?: "")
     var nasPassword by mutableStateOf("")
     var nasPort by mutableStateOf("")
@@ -161,7 +162,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             else "CAN'T PLAY THIS FILE"
         }
 
-        if (++pollCount % 20 == 0) saveQueuePosition()
+        if (++pollCount % 20 == 0) {
+            saveQueuePosition()
+            if (nasSignedIn) nasLabel = Nas.activeLabel(ctx)
+        }
     }
 
     // ---- Transport ----
@@ -422,7 +426,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val trust = nasCertSha
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                Nas.login(ctx, nasName, nasHost, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust)
+                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust)
             }
             nasBusy = false
             when (r) {
@@ -432,7 +436,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     nasNeedCode = false
                     nasCertPrompt = null
                     nasSignedIn = true
-                    nasLabel = Nas.settings(ctx)?.let { "${it.name} · ${it.host}" } ?: ""
+                    nasLabel = Nas.activeLabel(ctx)
                     nasScreen = "browse"
                     nasOpen(null)
                 }

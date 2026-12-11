@@ -43,7 +43,9 @@ fun NasLoginScreen(vm: PlayerViewModel) {
         Panel("QNAP SIGN-IN", gap = 8.dp) {
             T("Use the same details as Qfile Pro.", 13.sp, Pal.Muted, maxLines = 2)
             Field("Connection name", vm.nasName, { vm.nasName = it })
-            Field("Host/IP or myQNAPcloud address", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
+            Field("Home address (LAN IP)", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
+            Field("Away address (myQNAPcloud DDNS, optional)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
+            T("Qfile shows both under Connection Information: LAN IP, and DDNS (yourname.myqnapcloud.com). ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
             Field("User name", vm.nasUser, { vm.nasUser = it })
             Field("NAS password", vm.nasPassword, { vm.nasPassword = it }, KeyboardType.Password, password = true)
             Field("Port (leave blank to detect)", vm.nasPort, { vm.nasPort = it.filter(Char::isDigit) }, KeyboardType.Number)
@@ -70,7 +72,7 @@ fun NasLoginScreen(vm: PlayerViewModel) {
         }
         Panel("ON MOBILE DATA", gap = 6.dp) {
             T(
-                "ShadowAmp reaches the NAS the same way Qfile does. If Qfile works on mobile data through your VPN, so will this. " +
+                "At home ShadowAmp uses the LAN address, going straight over Wi-Fi if a VPN is in the way. Away from home it switches to the DDNS address, like Qfile. " +
                     "Songs you've played are kept on the phone (up to 1 GB), so replays don't use data.",
                 13.sp, Pal.Muted, maxLines = 8
             )
