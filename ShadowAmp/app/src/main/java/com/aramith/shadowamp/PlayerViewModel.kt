@@ -481,6 +481,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun relayHint(msg: String) {
+        relayMessage = msg
+    }
+
     fun removeRelay() {
         Nas.clearRelay(ctx)
         nasHasRelay = false

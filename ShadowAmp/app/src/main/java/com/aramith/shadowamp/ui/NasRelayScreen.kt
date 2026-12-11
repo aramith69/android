@@ -29,11 +29,19 @@ import com.aramith.shadowamp.nas.Nas
 /** QNAP's own pages, used to sign in with the QNAP account and find the SmartURL relay. */
 private val PORTAL_HOSTS = setOf("qlink.to", "www.myqnapcloud.com", "myqnapcloud.com", "account.qnap.com", "static.myqnapcloud.com")
 
+/** A home-network address (192.168.x.x, 10.x.x.x, 172.16-31.x.x, *.local): not the relay. */
+private fun isHomeAddress(host: String): Boolean {
+    if (host.endsWith(".local") || host == "localhost") return true
+    val p = host.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size != 4) return false
+    return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) || p[0] == 127
+}
+
 /** Where the NAS's own pages start on the relay, if this page is one of them. */
 private fun relayBaseOf(url: String): String? {
     val u = Uri.parse(url)
     val host = u.host ?: return null
-    if (host in PORTAL_HOSTS || !url.startsWith("https://")) return null
+    if (host in PORTAL_HOSTS || !url.startsWith("https://") || isHomeAddress(host)) return null
     val i = url.indexOf("/cgi-bin")
     return if (i > 0) url.substring(0, i) else null
 }
@@ -67,6 +75,11 @@ fun NasRelayScreen(vm: PlayerViewModel) {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                if (isHomeAddress(Uri.parse(url).host ?: "")) {
+                                    vm.relayHint("You're on home Wi-Fi, so QNAP sent you to the home address. Turn Wi-Fi off and try again.")
+                                }
+                            }
                             override fun onPageFinished(view: WebView, url: String) {
                                 current = url
                                 CookieManager.getInstance().flush()
@@ -84,7 +97,9 @@ fun NasRelayScreen(vm: PlayerViewModel) {
         Bevel(
             {
                 val base = relayBaseOf(current) ?: current.substringBefore("/cgi-bin").trimEnd('/')
-                if (base.startsWith("https://") && Uri.parse(base).host !in PORTAL_HOSTS) vm.relayFound(base, force = true)
+                val h = Uri.parse(base).host ?: ""
+                if (isHomeAddress(h)) vm.relayHint("That's your home address. Turn Wi-Fi off and try again, so QNAP uses its relay.")
+                else if (base.startsWith("https://") && h !in PORTAL_HOSTS) vm.relayFound(base, force = true)
             },
             Modifier.fillMaxWidth().height(46.dp).padding(bottom = 6.dp)
         ) {
