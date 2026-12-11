@@ -92,7 +92,13 @@ class MainActivity : ComponentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        setContent { WatchApp(vm) }
+        setContent {
+            // Use ShadowAmp's own text size, not the watch's font-size setting, so screens keep their layout.
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, 1f)
+            ) { WatchApp(vm) }
+        }
     }
 }
 
