@@ -485,7 +485,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (auto && (!onUnmeteredNetwork() || BuildConfig.IS_WATCH)) return
         // Songs the previous reader gave up on (-1) get one more try with the new one.
-        val retryFailed = prefs.getInt("detailsVer", 0) < 2
+        val retryFailed = prefs.getInt("detailsVer", 0) < 3
         val todo = allTracks.filter {
             it.uri.startsWith(Nas.SCHEME + ":") && (it.durationMs == 0L || (retryFailed && it.durationMs < 0L))
         }
@@ -499,12 +499,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val updated = java.util.concurrent.ConcurrentHashMap<String, Track>()
             var done = 0
             var pending = HashMap<String, Track>()
+            var misses = 0
+            var unreachable = false
             for (chunk in todo.chunked(4)) {
                 if (!isActive) break
                 val results = chunk.map { t ->
                     async { runCatching { Library.readNasDetails(ctx, t) }.getOrElse { t.copy(durationMs = -1) } }
                 }.map { it.await() }
-                for (r in results) { updated[r.uri] = r; pending[r.uri] = r }
+                for (r in results) {
+                    if (r == null) { misses++; continue }
+                    misses = 0
+                    updated[r.uri] = r; pending[r.uri] = r
+                }
+                // The NAS stopped answering: pause rather than mark songs as unreadable.
+                if (misses >= 12) { unreachable = true; break }
                 done += chunk.size
                 val d = done
                 withContext(Dispatchers.Main) { detailsText = "READING SONG DETAILS… $d / ${todo.size}" }
@@ -517,8 +525,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) {
                 applyUpdates(pending)
                 val found = updated.values.count { it.durationMs > 0 }
-                detailsText = "READ DETAILS OF $found SONGS"
-                if (done >= todo.size) prefs.edit().putInt("detailsVer", 2).apply()
+                detailsText = if (unreachable) "PAUSED: CAN'T REACH THE NAS · READ $found SO FAR" else "READ DETAILS OF $found SONGS"
+                if (done >= todo.size && !unreachable) prefs.edit().putInt("detailsVer", 3).apply()
                 detailsRunning = false
             }
         }
@@ -548,7 +556,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         relayMessage = "CHECKING THE RELAY…"
         val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(base) }.getOrNull()
         viewModelScope.launch {
-            val err = withContext(Dispatchers.IO) { Nas.setRelay(ctx, base, cookies) }
+            val err = withContext(Dispatchers.IO) { Nas.setRelay(ctx, base, cookies, nasSmartUrl) }
             relayBusy = false
             if (err == null) {
                 nasHasRelay = true

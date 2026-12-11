@@ -195,8 +195,23 @@ object Nas {
      * Saves the relay address found after the QNAP-account sign-in, and checks that the NAS
      * answers through it. Blocking: call off the main thread.
      */
-    fun setRelay(ctx: Context, relayBase: String, cookies: String?): String? {
+    fun smartUrl(ctx: Context): String? {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("smart", null)?.takeIf { it.length > 10 }?.let { return it }
+        // Set up before this was saved: work it out from the myQNAPcloud address.
+        val id = settings(ctx)?.remote?.substringBefore(".myqnapcloud.com", "") ?: ""
+        return if (id.isNotEmpty()) "qlink.to/$id" else null
+    }
+
+    /** A fresh relay route from the hidden browser (see RelayRefresher). */
+    fun saveRelay(ctx: Context, relayBase: String, cookies: String?) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("relay", relayBase.trimEnd('/')).putString("relayCookies", cookies ?: "").commit()
+        cachedClient = null
+    }
+
+    fun setRelay(ctx: Context, relayBase: String, cookies: String?, smart: String? = null): String? {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!smart.isNullOrBlank()) p.edit().putString("smart", smart.trim()).commit()
         val before = settings(ctx) ?: return "Sign in to your NAS at home first."
         p.edit().putString("relay", relayBase.trimEnd('/')).putString("relayCookies", cookies ?: "")
             .putBoolean("useRelay", true).commit()
@@ -512,7 +527,15 @@ object Nas {
                 if (reachable(ctx)) return
             }
         }
+        // The relay route may simply have expired: ask QNAP for a fresh one and try it.
+        if (s.relay.isNotEmpty() && RelayRefresher.refresh(ctx)) {
+            setRoute(p, "relay", 0)
+            if (reachable(ctx)) return
+        }
         setRoute(p, s.route, if (s.route == "remote") s.remotePort else s.port)
+        if (RelayRefresher.needsAccountSignIn) {
+            throw IOException("The QNAP relay needs your QNAP account again: Library › NAS FOLDER › REDO (with Wi-Fi off)")
+        }
         throw IOException("Can't reach the NAS at home" +
             (if (s.remote.isNotEmpty()) ", away" else "") +
             (if (s.relay.isNotEmpty()) " or through the QNAP relay" else ". Set up away access in Library › NAS folder"))
@@ -698,7 +721,7 @@ object Nas {
     fun fetchHead(ctx: Context, path: String, max: Int = 3_000_000): ByteArray? {
         val url = resolve(ctx, DataSpec(Uri.parse(trackUri(path)))).uri.toString()
         client(ctx).newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) return null
+            if (!r.isSuccessful) throw IOException("NAS answered ${r.code}")
             val input = r.body?.byteStream() ?: return null
             val out = java.io.ByteArrayOutputStream()
             val tmp = ByteArray(16384)

@@ -145,10 +145,12 @@ object Library {
      * Reads a NAS song's real title, artist and length from just the start of the file.
      * Returns the track with a length of -1 if it couldn't be read (so it isn't tried again).
      */
-    fun readNasDetails(ctx: Context, t: Track): Track {
+    fun readNasDetails(ctx: Context, t: Track): Track? {
         val path = Uri.parse(t.uri).path ?: return t.copy(durationMs = -1)
         val head = try {
             com.aramith.shadowamp.nas.Nas.fetchHead(ctx, path)
+        } catch (e: java.io.IOException) {
+            return null // NAS out of reach: leave the song to try again later
         } catch (e: Exception) {
             null
         } ?: return t.copy(durationMs = -1)

@@ -25,26 +25,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aramith.shadowamp.PlayerViewModel
 import com.aramith.shadowamp.nas.Nas
+import com.aramith.shadowamp.nas.PORTAL_HOSTS
+import com.aramith.shadowamp.nas.isHomeAddress
+import com.aramith.shadowamp.nas.relayBaseOf
 
-/** QNAP's own pages, used to sign in with the QNAP account and find the SmartURL relay. */
-private val PORTAL_HOSTS = setOf("qlink.to", "www.myqnapcloud.com", "myqnapcloud.com", "account.qnap.com", "static.myqnapcloud.com")
-
-/** A home-network address (192.168.x.x, 10.x.x.x, 172.16-31.x.x, *.local): not the relay. */
-private fun isHomeAddress(host: String): Boolean {
-    if (host.endsWith(".local") || host == "localhost") return true
-    val p = host.split('.').mapNotNull { it.toIntOrNull() }
-    if (p.size != 4) return false
-    return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) || p[0] == 127
-}
-
-/** Where the NAS's own pages start on the relay, if this page is one of them. */
-private fun relayBaseOf(url: String): String? {
-    val u = Uri.parse(url)
-    val host = u.host ?: return null
-    if (host in PORTAL_HOSTS || !url.startsWith("https://") || isHomeAddress(host)) return null
-    val i = url.indexOf("/cgi-bin")
-    return if (i > 0) url.substring(0, i) else null
-}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
