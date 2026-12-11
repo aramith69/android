@@ -605,6 +605,13 @@ object Nas {
                 recheckRoute()
                 continue
             }
+            // An expired relay answers with a web page instead of the NAS's JSON: find the route again.
+            val t = body.trimStart()
+            if (!t.startsWith("{") && !t.startsWith("[")) {
+                if (attempt == 1) throw IOException("The NAS connection dropped (the QNAP relay may have expired). Try again")
+                recheckRoute()
+                continue
+            }
             val expired = body.trimStart().startsWith("{") &&
                 JSONObject(body).let { it.has("status") && !it.has("datas") && it.optInt("status") != 1 }
             if (!expired || attempt == 1) return body
