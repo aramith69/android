@@ -1,0 +1,114 @@
+package com.aramith.shadowamp
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aramith.shadowamp.ui.EqScreen
+import com.aramith.shadowamp.ui.FoldersScreen
+import com.aramith.shadowamp.ui.Ico
+import com.aramith.shadowamp.ui.Icons
+import com.aramith.shadowamp.ui.Pal
+import com.aramith.shadowamp.ui.PlayerScreen
+import com.aramith.shadowamp.ui.PlaylistScreen
+import com.aramith.shadowamp.ui.T
+
+class MainActivity : ComponentActivity() {
+    private val vm: PlayerViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        setContent { ShadowAmpApp(vm) }
+    }
+}
+
+@Composable
+fun ShadowAmpApp(vm: PlayerViewModel) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    BackHandler(enabled = tab != 0) { tab = 0 }
+    // safeDrawing keeps everything clear of the status bar, camera cut-out and Android's navigation buttons.
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Pal.Bg)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val go: (Int) -> Unit = { tab = it }
+            when (tab) {
+                0 -> PlayerScreen(vm, go)
+                1 -> PlaylistScreen(vm, go)
+                2 -> EqScreen(vm, go)
+                else -> FoldersScreen(vm, go)
+            }
+        }
+        BottomNav(tab) { tab = it }
+    }
+}
+
+@Composable
+private fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
+    val items = listOf(
+        "PLAYER" to Icons.PlayCircle,
+        "PLAYLIST" to Icons.List,
+        "EQ" to Icons.Eq,
+        "LIBRARY" to Icons.Folder
+    )
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Pal.Panel))
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
+            items.forEachIndexed { i, (label, icon) ->
+                val color = if (i == tab) Pal.Magenta else Pal.Muted
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(role = Role.Tab) { onTab(i) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Ico(icon, color, 22.dp)
+                    T(label, 11.sp, color, spacing = 1.sp)
+                }
+            }
+        }
+    }
+}

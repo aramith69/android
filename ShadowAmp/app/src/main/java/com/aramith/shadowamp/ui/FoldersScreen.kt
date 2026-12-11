@@ -1,0 +1,119 @@
+package com.aramith.shadowamp.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aramith.shadowamp.PlayerViewModel
+
+@Composable
+fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addFolder(uri)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScreenHeader("MUSIC FOLDERS") { go(0) }
+
+        Panel("LIBRARY STATUS", gap = 8.dp) {
+            LcdBox(Modifier.fillMaxWidth()) {
+                Row {
+                    T("${vm.libraryCount} TRACKS", 22.sp, Pal.Cyan, lcd = true, modifier = Modifier.weight(1f))
+                    T("${vm.folders.count { it.enabled }} FOLDERS", 22.sp, Pal.Cyan, lcd = true)
+                }
+                val status = when {
+                    vm.scanning && vm.scanTotal == 0 -> "LOOKING FOR MUSIC…"
+                    vm.scanning -> "READING TAGS… ${vm.scanDone} / ${vm.scanTotal}"
+                    vm.folders.isEmpty() -> "NO FOLDERS YET · TAP ADD FOLDER"
+                    else -> "LIBRARY UP TO DATE"
+                }
+                T(status, 18.sp, if (vm.scanning) Pal.Magenta else Pal.Cyan, lcd = true)
+                val frac = when {
+                    !vm.scanning -> if (vm.folders.isEmpty()) 0f else 1f
+                    vm.scanTotal == 0 -> 0.05f
+                    else -> vm.scanDone.toFloat() / vm.scanTotal
+                }
+                Canvas(Modifier.fillMaxWidth().padding(top = 4.dp).height(8.dp)) {
+                    drawRect(Pal.LcdDim, Offset.Zero, size)
+                    drawRect(Pal.Cyan, Offset.Zero, Size(size.width * frac, size.height))
+                }
+            }
+        }
+
+        Panel("SCAN THESE FOLDERS", Modifier.weight(1f), gap = 8.dp) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (vm.folders.isEmpty()) {
+                    item {
+                        T(
+                            "Tap ADD FOLDER and choose where your music is: your Music folder, Downloads, or a folder on your SD card. Add as many as you like.",
+                            14.sp, Pal.Muted, maxLines = 5, modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                itemsIndexed(vm.folders) { i, f ->
+                    val shape = RoundedCornerShape(3.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clip(shape)
+                            .background(Pal.Row)
+                            .border(1.dp, Pal.Edge, shape)
+                            .clickable { vm.toggleFolder(i) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Ico(Icons.Folder, if (f.enabled) Pal.Magenta else Pal.Groove, 22.dp)
+                        Column(Modifier.weight(1f)) {
+                            T(f.name, 15.sp, Pal.Text, FontWeight.SemiBold)
+                            T(f.path, 11.sp, Pal.Muted)
+                            T(if (f.enabled) "${f.count} tracks" else "Skipped", 11.sp, if (f.enabled) Pal.Cyan else Pal.Dim)
+                        }
+                        Tick(f.enabled, { vm.toggleFolder(i) }, "Scan ${f.name}")
+                        Bevel({ vm.removeFolder(i) }, Modifier.size(40.dp), "Remove ${f.name}") { Ico(Icons.Close, Pal.Muted, 16.dp) }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val m = Modifier.weight(1f).height(48.dp)
+                Bevel({ pick.launch(null) }, m) {
+                    Ico(Icons.Plus, Pal.Magenta, 16.dp)
+                    T("ADD FOLDER", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
+                }
+                Bevel({ vm.rescan() }, m) {
+                    Ico(Icons.Rescan, Pal.Text, 16.dp)
+                    T("RESCAN", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
+                }
+            }
+        }
+
+        Panel("OPTIONS", Modifier.padding(bottom = 4.dp), gap = 2.dp) {
+            OptionRow("Include subfolders", vm.includeSubfolders) { vm.setIncludeSubfolders(!vm.includeSubfolders) }
+            OptionRow("Skip clips under 30 seconds", vm.skipShort) { vm.setSkipShort(!vm.skipShort) }
+            T("MP3 · FLAC · OGG · OPUS · M4A · AAC · WAV  ·  rescan after changing options", 15.sp, Pal.Muted, lcd = true, maxLines = 2)
+        }
+    }
+}

@@ -1,0 +1,432 @@
+@file:OptIn(UnstableApi::class)
+
+package com.aramith.shadowamp
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.annotation.OptIn
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.aramith.shadowamp.audio.AudioFx
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+class PlayerViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx: Context get() = getApplication()
+    private val prefs = app.getSharedPreferences("shadowamp", Context.MODE_PRIVATE)
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    init {
+        AudioFx.load(app)
+    }
+
+    // ---- Playback ----
+    var isPlaying by mutableStateOf(false); private set
+    var positionMs by mutableLongStateOf(0L); private set
+    var durationMs by mutableLongStateOf(0L); private set
+    var currentIndex by mutableIntStateOf(-1); private set
+    var shuffle by mutableStateOf(prefs.getBoolean("shuffle", false)); private set
+    var repeatMode by mutableIntStateOf(prefs.getInt("repeat", Player.REPEAT_MODE_ALL)); private set
+    var kbps by mutableIntStateOf(0); private set
+    var khz by mutableIntStateOf(0); private set
+    var stereo by mutableStateOf(true); private set
+    var showRemaining by mutableStateOf(false)
+    var volume by mutableFloatStateOf(prefs.getFloat("volume", 0.8f)); private set
+
+    // ---- Playlist ----
+    val queue = mutableStateListOf<Track>()
+    var selected by mutableStateOf(emptySet<String>()); private set
+    var search by mutableStateOf("")
+
+    // ---- Library ----
+    val folders = mutableStateListOf<MusicFolder>()
+    private var allTracks: List<Track> = emptyList()
+    var libraryCount by mutableIntStateOf(0); private set
+    var scanning by mutableStateOf(false); private set
+    var scanDone by mutableIntStateOf(0); private set
+    var scanTotal by mutableIntStateOf(0); private set
+    var includeSubfolders by mutableStateOf(prefs.getBoolean("subfolders", true)); private set
+    var skipShort by mutableStateOf(prefs.getBoolean("skipShort", true)); private set
+
+    // ---- Equalizer (mirrors AudioFx) ----
+    var eqOn by mutableStateOf(AudioFx.eqOn); private set
+    var eqAuto by mutableStateOf(AudioFx.autoPreamp); private set
+    var preamp by mutableFloatStateOf(AudioFx.preampDb); private set
+    val bands = mutableStateListOf<Float>().apply { addAll(AudioFx.bands.toList()) }
+    var preset by mutableStateOf(prefs.getString("preset", "FLAT") ?: "FLAT"); private set
+    var balance by mutableFloatStateOf(AudioFx.balance); private set
+    var crossfade by mutableIntStateOf(AudioFx.crossfadeSec); private set
+    var replayGain by mutableStateOf(AudioFx.replayGainOn); private set
+
+    private var pollCount = 0
+
+    init {
+        folders.addAll(Library.foldersFromJson(prefs.getString("folders", null)))
+        allTracks = Library.loadTracks(app)
+        libraryCount = enabledTracks().size
+        restoreQueue()
+        connect()
+        viewModelScope.launch {
+            while (isActive) {
+                poll()
+                delay(250)
+            }
+        }
+    }
+
+    private fun connect() {
+        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
+        val future = MediaController.Builder(ctx, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = c
+            c.volume = volume
+            c.shuffleModeEnabled = shuffle
+            c.repeatMode = repeatMode
+            if (c.mediaItemCount == 0 && queue.isNotEmpty()) {
+                val idx = prefs.getInt("qIndex", 0).coerceIn(0, queue.size - 1)
+                c.setMediaItems(queue.map { it.toItem() }, idx, prefs.getLong("qPos", 0L))
+                c.prepare()
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+    }
+
+    private fun poll() {
+        val c = controller ?: return
+        isPlaying = c.isPlaying
+        positionMs = c.currentPosition.coerceAtLeast(0L)
+        durationMs = c.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
+        currentIndex = if (c.mediaItemCount == 0) -1 else c.currentMediaItemIndex
+        shuffle = c.shuffleModeEnabled
+        repeatMode = c.repeatMode
+
+        val fmt = runCatching {
+            c.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.getTrackFormat(0)
+        }.getOrNull()
+        val track = queue.getOrNull(currentIndex)
+        var br = fmt?.let { if (it.bitrate > 0) it.bitrate else it.averageBitrate } ?: 0
+        if (br <= 0 && track != null && durationMs > 0 && track.size > 0) br = (track.size * 8000 / durationMs).toInt()
+        kbps = if (br > 0) br / 1000 else 0
+        khz = fmt?.sampleRate?.takeIf { it > 0 }?.let { (it + 500) / 1000 } ?: 0
+        stereo = (fmt?.channelCount ?: 2) != 1
+
+        if (++pollCount % 20 == 0) saveQueuePosition()
+    }
+
+    // ---- Transport ----
+    fun play() {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
+        c.play()
+    }
+    fun pause() {
+        val c = controller ?: return
+        if (c.isPlaying) c.pause() else if (c.currentPosition > 0) play()
+    }
+    fun playPause() { if (isPlaying) controller?.pause() else play() }
+    fun stop() { controller?.run { pause(); seekTo(0) } }
+    fun previous() { controller?.run { if (hasPreviousMediaItem()) seekToPreviousMediaItem() else seekTo(0) } }
+    fun next() { controller?.run { if (hasNextMediaItem()) seekToNextMediaItem() } }
+    fun seekTo(ms: Long) { controller?.seekTo(ms) }
+    fun playIndex(i: Int) {
+        val c = controller ?: return
+        if (i !in 0 until c.mediaItemCount) return
+        c.seekTo(i, 0)
+        play()
+    }
+    fun toggleShuffle() {
+        shuffle = !shuffle
+        controller?.shuffleModeEnabled = shuffle
+        prefs.edit().putBoolean("shuffle", shuffle).apply()
+    }
+    fun cycleRepeat() {
+        repeatMode = when (repeatMode) {
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
+            else -> Player.REPEAT_MODE_ALL
+        }
+        controller?.repeatMode = repeatMode
+        prefs.edit().putInt("repeat", repeatMode).apply()
+    }
+    fun setVol(v: Float) {
+        volume = v.coerceIn(0f, 1f)
+        controller?.volume = volume
+        prefs.edit().putFloat("volume", volume).apply()
+    }
+
+    // ---- Playlist editing ----
+    fun toggleSelect(uri: String) {
+        selected = if (uri in selected) selected - uri else selected + uri
+    }
+    fun selectAllOrNone() {
+        selected = if (selected.isNotEmpty()) emptySet() else queue.map { it.uri }.toSet()
+    }
+    fun removeSelected() {
+        if (selected.isEmpty()) return
+        val c = controller
+        for (i in queue.indices.reversed()) {
+            if (queue[i].uri in selected) {
+                queue.removeAt(i)
+                if (c != null && i < c.mediaItemCount) c.removeMediaItem(i)
+            }
+        }
+        selected = emptySet()
+        saveQueue()
+    }
+    fun sortQueue() = replaceQueue(queue.sortedBy { it.display.lowercase() })
+    fun randomiseQueue() = replaceQueue(queue.shuffled())
+
+    private fun replaceQueue(list: List<Track>) {
+        val cur = queue.getOrNull(currentIndex)?.uri
+        val pos = positionMs
+        queue.clear()
+        queue.addAll(list)
+        val c = controller
+        if (c != null) {
+            if (list.isEmpty()) {
+                c.clearMediaItems()
+            } else {
+                val idx = list.indexOfFirst { it.uri == cur }
+                c.setMediaItems(list.map { it.toItem() }, if (idx >= 0) idx else 0, if (idx >= 0) pos else 0L)
+                c.prepare()
+            }
+        }
+        saveQueue()
+    }
+
+    fun totalTime(): String = Library.formatTime(queue.sumOf { it.durationMs })
+
+    fun saveM3u(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { w ->
+                    w.write("#EXTM3U\n")
+                    for (t in queue) {
+                        w.write("#EXTINF:${t.durationMs / 1000},${t.display}\n")
+                        w.write("${t.fileName}\n")
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Library ----
+    fun addFolder(uri: Uri) {
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (folders.any { it.uri == uri.toString() }) return
+        val (name, path) = Library.describe(uri)
+        folders.add(MusicFolder(uri.toString(), name, path, true, 0))
+        saveFolders()
+        rescan()
+    }
+
+    fun toggleFolder(i: Int) {
+        val f = folders.getOrNull(i) ?: return
+        folders[i] = f.copy(enabled = !f.enabled)
+        saveFolders()
+        if (!f.enabled && allTracks.none { it.folderUri == f.uri }) rescan() else applyLibrary()
+    }
+
+    fun removeFolder(i: Int) {
+        val f = folders.getOrNull(i) ?: return
+        runCatching {
+            ctx.contentResolver.releasePersistableUriPermission(Uri.parse(f.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        folders.removeAt(i)
+        allTracks = allTracks.filter { it.folderUri != f.uri }
+        Library.saveTracks(ctx, allTracks)
+        saveFolders()
+        applyLibrary()
+    }
+
+    fun setIncludeSubfolders(on: Boolean) {
+        includeSubfolders = on
+        prefs.edit().putBoolean("subfolders", on).apply()
+    }
+
+    fun setSkipShort(on: Boolean) {
+        skipShort = on
+        prefs.edit().putBoolean("skipShort", on).apply()
+    }
+
+    fun rescan() {
+        if (scanning) return
+        scanning = true
+        scanDone = 0
+        scanTotal = 0
+        val targets = folders.filter { it.enabled }.toList()
+        val recursive = includeSubfolders
+        val skip = skipShort
+        val previous = allTracks.associateBy { it.uri }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val found = targets.map { f -> f to Library.listAudio(ctx, Uri.parse(f.uri), recursive) }
+                withContext(Dispatchers.Main) { scanTotal = found.sumOf { it.second.size } }
+                val tracks = ArrayList<Track>()
+                var done = 0
+                for ((folder, files) in found) {
+                    for (file in files) {
+                        val old = previous[file.uri]
+                        val t = if (old != null && old.size == file.size && old.folderUri == folder.uri) old
+                        else Library.readTrack(ctx, file, folder.uri)
+                        if (!(skip && t.durationMs in 1 until 30_000)) tracks.add(t)
+                        done++
+                        if (done % 20 == 0) {
+                            val d = done
+                            withContext(Dispatchers.Main) { scanDone = d }
+                        }
+                    }
+                }
+                // Keep what was found earlier in folders that are switched off now.
+                val off = folders.filter { !it.enabled }.map { it.uri }.toSet()
+                tracks.addAll(allTracks.filter { it.folderUri in off })
+                Library.saveTracks(ctx, tracks)
+                tracks
+            }
+            allTracks = result
+            scanDone = scanTotal
+            scanning = false
+            applyLibrary()
+        }
+    }
+
+    private fun enabledTracks(): List<Track> {
+        val on = folders.filter { it.enabled }.map { it.uri }
+        return on.flatMap { u -> allTracks.filter { it.folderUri == u }.sortedBy { it.fileName.lowercase() } }
+    }
+
+    private fun applyLibrary() {
+        for (i in folders.indices) {
+            val f = folders[i]
+            folders[i] = f.copy(count = allTracks.count { it.folderUri == f.uri })
+        }
+        saveFolders()
+        val tracks = enabledTracks()
+        libraryCount = tracks.size
+        selected = emptySet()
+        replaceQueue(tracks)
+    }
+
+    private fun saveFolders() {
+        prefs.edit().putString("folders", Library.foldersToJson(folders)).apply()
+    }
+
+    private fun saveQueue() {
+        val arr = JSONArray()
+        queue.forEach { arr.put(it.uri) }
+        runCatching { java.io.File(ctx.filesDir, "queue.json").writeText(arr.toString()) }
+        saveQueuePosition()
+    }
+
+    private fun saveQueuePosition() {
+        if (currentIndex >= 0) prefs.edit().putInt("qIndex", currentIndex).putLong("qPos", positionMs).apply()
+    }
+
+    private fun restoreQueue() {
+        val byUri = allTracks.associateBy { it.uri }
+        val saved = runCatching {
+            val arr = JSONArray(java.io.File(ctx.filesDir, "queue.json").readText())
+            List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
+        }.getOrNull()
+        queue.addAll(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+    }
+
+    // ---- Equalizer ----
+    private fun fxChanged() {
+        AudioFx.changed()
+        AudioFx.save(ctx)
+    }
+
+    fun toggleEq() { eqOn = !eqOn; AudioFx.eqOn = eqOn; fxChanged() }
+    fun toggleAuto() { eqAuto = !eqAuto; AudioFx.autoPreamp = eqAuto; fxChanged() }
+    fun setPreampDb(v: Float) { preamp = v; AudioFx.preampDb = v; fxChanged() }
+    fun setBand(i: Int, v: Float) {
+        bands[i] = v
+        AudioFx.bands = bands.toFloatArray()
+        setPreset("")
+        fxChanged()
+    }
+    fun applyPreset(name: String) {
+        val values = PRESETS[name] ?: return
+        for (i in 0 until 10) bands[i] = values[i]
+        AudioFx.bands = values.copyOf()
+        setPreset(name)
+        fxChanged()
+    }
+    fun resetEq() {
+        setPreampDb(0f)
+        applyPreset("FLAT")
+    }
+    private fun setPreset(name: String) {
+        preset = name
+        prefs.edit().putString("preset", name).apply()
+    }
+    fun setBalanceValue(v: Float) {
+        val snapped = if (kotlin.math.abs(v) < 0.06f) 0f else v.coerceIn(-1f, 1f)
+        balance = snapped; AudioFx.balance = snapped; fxChanged()
+    }
+    fun setCrossfadeSec(s: Int) { crossfade = s; AudioFx.crossfadeSec = s; fxChanged() }
+    fun toggleReplayGain() { replayGain = !replayGain; AudioFx.replayGainOn = replayGain; fxChanged() }
+
+    override fun onCleared() {
+        saveQueuePosition()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controller = null
+        super.onCleared()
+    }
+
+    companion object {
+        val PRESETS: Map<String, FloatArray> = linkedMapOf(
+            "FLAT" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+            "ROCK" to floatArrayOf(5f, 3f, -2f, -4f, -1f, 2f, 5f, 6f, 6f, 6f),
+            "POP" to floatArrayOf(-1f, 3f, 5f, 6f, 4f, 0f, -1f, -1f, -1f, -1f),
+            "BASS BOOST" to floatArrayOf(8f, 7f, 5f, 2f, 0f, -1f, -1f, 0f, 0f, 0f),
+            "VOCAL" to floatArrayOf(-3f, -2f, 0f, 3f, 6f, 6f, 4f, 1f, 0f, -2f),
+            "CLASSICAL" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, -4f, -4f, -4f, -6f),
+            "DANCE" to floatArrayOf(7f, 5f, 2f, 0f, 0f, -3f, -4f, -4f, 0f, 0f),
+            "CLUB" to floatArrayOf(0f, 0f, 6f, 4f, 4f, 4f, 2f, 0f, 0f, 0f),
+            "TECHNO" to floatArrayOf(6f, 5f, 0f, -4f, -3f, 0f, 6f, 7f, 7f, 6f)
+        )
+    }
+}
+
+private fun Track.toItem(): MediaItem = MediaItem.Builder()
+    .setMediaId(uri)
+    .setUri(uri)
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist.ifBlank { null })
+            .setDisplayTitle(display)
+            .build()
+    )
+    .build()
