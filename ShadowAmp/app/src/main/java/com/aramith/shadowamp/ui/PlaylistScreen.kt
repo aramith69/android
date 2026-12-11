@@ -96,7 +96,7 @@ fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
             T("Tap to select · double-tap or hold to play", 11.sp, Pal.Muted)
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val m = Modifier.weight(1f).height(48.dp)
+                val m = Modifier.weight(1f).height(44.dp)
                 PlButton("ADD", Icons.Plus, m) { go(3) }
                 PlButton("REM", Icons.Minus, m) { vm.removeSelected() }
                 PlButton("SEL", Icons.Check, m) { vm.selectAllOrNone() }
@@ -117,7 +117,7 @@ fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val m = Modifier.weight(1f).height(44.dp)
+                val m = Modifier.weight(1f).height(40.dp)
                 Bevel({ vm.randomiseQueue() }, m) { T("RANDOMISE LIST", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp) }
                 Bevel({ saveM3u.launch("ShadowAmp playlist.m3u") }, m) { T("SAVE .M3U", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp) }
             }

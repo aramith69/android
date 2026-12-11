@@ -40,7 +40,7 @@ fun EqScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
         ScreenHeader("EQUALIZER") { go(0) }
         Panel("SHADOWAMP EQUALIZER") {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val m = Modifier.weight(1f).height(44.dp)
+                val m = Modifier.weight(1f).height(40.dp)
                 Bevel({ vm.toggleEq() }, m, "Equalizer ${if (vm.eqOn) "on" else "off"}") {
                     Led(vm.eqOn); T("ON", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
                 }
@@ -81,7 +81,7 @@ fun EqScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (name in row) {
                         val on = vm.preset == name
-                        Bevel({ vm.applyPreset(name) }, Modifier.weight(1f).height(42.dp), "$name preset") {
+                        Bevel({ vm.applyPreset(name) }, Modifier.weight(1f).height(38.dp), "$name preset") {
                             T(name, 12.sp, if (on) Pal.Cyan else Pal.Text, FontWeight.Bold, spacing = 1.sp)
                         }
                     }

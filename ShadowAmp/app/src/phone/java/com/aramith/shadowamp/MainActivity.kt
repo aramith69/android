@@ -106,18 +106,18 @@ private fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
     )
     Column {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pal.Panel))
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceAround) {
             items.forEachIndexed { i, (label, icon) ->
                 val color = if (i == tab) Pal.Magenta else Pal.Muted
                 Column(
                     Modifier
                         .weight(1f)
                         .clickable(role = Role.Tab) { onTab(i) }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Ico(icon, color, 22.dp)
-                    T(label, 11.sp, color, spacing = 1.sp)
+                    Ico(icon, color, 20.dp)
+                    T(label, 10.sp, color, spacing = 1.sp)
                 }
             }
         }

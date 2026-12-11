@@ -127,7 +127,7 @@ fun PlayerScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val m = Modifier.weight(1f).height(46.dp)
+                val m = Modifier.weight(1f).height(42.dp)
                 Bevel({ vm.previous() }, m, "Previous track") { Ico(Icons.Prev, Pal.Text) }
                 Bevel({ vm.play() }, m, "Play") { Ico(Icons.Play, Pal.Cyan) }
                 Bevel({ vm.pause() }, m, "Pause") { Ico(Icons.Pause, Pal.Text, stroke = 2.4f) }
@@ -137,7 +137,7 @@ fun PlayerScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val h = Modifier.height(40.dp)
+                val h = Modifier.height(36.dp)
                 val shufColor = if (vm.shuffle) Pal.Cyan else Pal.Dim
                 Bevel({ vm.toggleShuffle() }, h.weight(3f), "Shuffle ${if (vm.shuffle) "on" else "off"}") {
                     Ico(Icons.Shuffle, shufColor, 16.dp)

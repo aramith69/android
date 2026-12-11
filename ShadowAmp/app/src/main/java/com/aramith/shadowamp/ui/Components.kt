@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -137,21 +139,32 @@ fun T(
     spacing: TextUnit = 0.sp,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
-    align: TextAlign = TextAlign.Start
+    align: TextAlign = TextAlign.Start,
+    shrink: Boolean = !lcd && maxLines == 1
 ) {
+    // Labels shrink a little (down to 70%) to fit their space instead of being cut off,
+    // e.g. with a larger phone font size. Song names keep the "…" instead.
+    var scale by remember(text, size) { mutableFloatStateOf(1f) }
+    var ready by remember(text, size) { mutableStateOf(!shrink) }
     BasicText(
         text = text,
-        modifier = modifier,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
         style = TextStyle(
             color = color,
-            fontSize = size,
+            fontSize = size * scale,
             fontWeight = weight,
             fontFamily = if (lcd) LcdFont else UiFont,
-            letterSpacing = spacing,
+            letterSpacing = spacing * scale,
             textAlign = align
         ),
         overflow = TextOverflow.Ellipsis,
-        maxLines = maxLines
+        softWrap = !shrink,
+        maxLines = maxLines,
+        onTextLayout = { r ->
+            if (shrink) {
+                if (r.hasVisualOverflow && scale > 0.7f) scale *= 0.9f else ready = true
+            }
+        }
     )
 }
 

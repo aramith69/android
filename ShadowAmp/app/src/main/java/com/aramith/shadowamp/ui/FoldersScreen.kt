@@ -103,7 +103,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val m = Modifier.weight(1f).height(48.dp)
+                val m = Modifier.weight(1f).height(44.dp)
                 Bevel({ pick.launch(null) }, m) {
                     Ico(Icons.Plus, Pal.Magenta, 16.dp)
                     T("PHONE FOLDER", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
@@ -131,7 +131,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
         Panel("WATCH", gap = 8.dp) {
             T(vm.watchStatus.ifEmpty { "LOOKING FOR YOUR WATCH…" }, 18.sp, Pal.Cyan, lcd = true, maxLines = 2)
             T("Sends your NAS sign-in, folders, songs, playlist and EQ, so the watch needs no password or code.", 12.sp, Pal.Muted, maxLines = 3)
-            Bevel({ vm.sendToWatch() }, Modifier.fillMaxWidth().height(48.dp)) {
+            Bevel({ vm.sendToWatch() }, Modifier.fillMaxWidth().height(44.dp)) {
                 T(if (vm.watchBusy) "SENDING…" else "SEND TO WATCH", 13.sp, Pal.Magenta, FontWeight.Bold, spacing = 2.sp)
             }
         }
