@@ -233,7 +233,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         selected = emptySet()
         saveQueue()
     }
-    fun sortQueue() = replaceQueue(queue.sortedBy { it.display.lowercase() })
+    fun sortByTitle() = replaceQueue(queue.sortedBy { it.title.lowercase() })
+    fun sortByArtist() = replaceQueue(queue.sortedWith(compareBy({ it.artist.lowercase() }, { it.folderSortKey })))
+    fun sortByFolder() = replaceQueue(queue.sortedBy { it.folderSortKey })
     fun randomiseQueue() = replaceQueue(queue.shuffled())
 
     private fun replaceQueue(list: List<Track>) {
@@ -377,7 +379,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun enabledTracks(): List<Track> {
         val on = folders.filter { it.enabled }.map { it.uri }
-        return on.flatMap { u -> allTracks.filter { it.folderUri == u }.sortedBy { it.fileName.lowercase() } }
+        return on.flatMap { u -> allTracks.filter { it.folderUri == u }.sortedBy { it.folderSortKey } }
     }
 
     private fun applyLibrary() {

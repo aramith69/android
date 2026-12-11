@@ -18,7 +18,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -32,6 +34,7 @@ import com.aramith.shadowamp.PlayerViewModel
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
+    var showSort by remember { mutableStateOf(false) }
     val saveM3u = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
         if (uri != null) vm.saveM3u(uri)
     }
@@ -97,7 +100,21 @@ fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 PlButton("ADD", Icons.Plus, m) { go(3) }
                 PlButton("REM", Icons.Minus, m) { vm.removeSelected() }
                 PlButton("SEL", Icons.Check, m) { vm.selectAllOrNone() }
-                PlButton("SORT", Icons.Sort, m) { vm.sortQueue() }
+                PlButton(if (showSort) "CLOSE" else "SORT", Icons.Sort, m) { showSort = !showSort }
+            }
+            if (showSort) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val m = Modifier.weight(1f).height(44.dp)
+                    Bevel({ vm.sortByFolder(); showSort = false }, m, "Sort by folder") {
+                        T("BY FOLDER", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                    }
+                    Bevel({ vm.sortByArtist(); showSort = false }, m, "Sort by artist") {
+                        T("BY ARTIST", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                    }
+                    Bevel({ vm.sortByTitle(); showSort = false }, m, "Sort by title") {
+                        T("BY TITLE", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val m = Modifier.weight(1f).height(44.dp)

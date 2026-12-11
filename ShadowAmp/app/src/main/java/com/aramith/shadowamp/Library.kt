@@ -18,6 +18,17 @@ data class Track(
     val folderUri: String
 ) {
     val display: String get() = if (artist.isNotBlank()) "$artist - $title" else title
+
+    /** The file's full folder path, e.g. "Music/Artist/Album" or "/Backup/Itunes/Artist/Album". */
+    val directory: String
+        get() {
+            val u = Uri.parse(uri)
+            val full = if (u.scheme == "content") (u.lastPathSegment ?: "").substringAfter(':') else (u.path ?: "")
+            return full.substringBeforeLast('/', "")
+        }
+
+    /** Sorts by folder, then file name (so albums stay together, in track order). */
+    val folderSortKey: String get() = directory.lowercase() + "\u0000" + fileName.lowercase()
 }
 
 data class MusicFolder(
