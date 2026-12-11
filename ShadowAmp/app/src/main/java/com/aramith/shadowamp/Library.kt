@@ -38,6 +38,10 @@ object Library {
 
     /** A short name and a readable path for a picked folder, e.g. "Music" and "Internal storage › Music". */
     fun describe(tree: Uri): Pair<String, String> {
+        if (tree.scheme == "qnap") {
+            val parts = (tree.path ?: "").split('/').filter { it.isNotEmpty() }
+            return (parts.lastOrNull() ?: "NAS") to (listOf("NAS") + parts).joinToString(" › ")
+        }
         val id = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrDefault("")
         val volume = id.substringBefore(':', "")
         val path = id.substringAfter(':', "")
@@ -94,6 +98,8 @@ object Library {
         var dur = 0L
         val r = MediaMetadataRetriever()
         try {
+            // NAS files are named from the file name, so scanning doesn't download every song.
+            if (f.uri.startsWith("qnap:")) throw IllegalStateException("remote")
             r.setDataSource(ctx, Uri.parse(f.uri))
             title = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
             artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)

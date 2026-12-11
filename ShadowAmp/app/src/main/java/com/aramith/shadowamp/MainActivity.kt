@@ -38,6 +38,8 @@ import com.aramith.shadowamp.ui.EqScreen
 import com.aramith.shadowamp.ui.FoldersScreen
 import com.aramith.shadowamp.ui.Ico
 import com.aramith.shadowamp.ui.Icons
+import com.aramith.shadowamp.ui.NasBrowseScreen
+import com.aramith.shadowamp.ui.NasLoginScreen
 import com.aramith.shadowamp.ui.Pal
 import com.aramith.shadowamp.ui.PlayerScreen
 import com.aramith.shadowamp.ui.PlaylistScreen
@@ -64,7 +66,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ShadowAmpApp(vm: PlayerViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    BackHandler(enabled = tab != 0) { tab = 0 }
+    BackHandler(enabled = tab != 0 && vm.nasScreen == null) { tab = 0 }
+    BackHandler(enabled = vm.nasScreen == "browse" && vm.nasPath != null) { vm.nasUp() }
+    BackHandler(enabled = vm.nasScreen != null && !(vm.nasScreen == "browse" && vm.nasPath != null)) { vm.nasScreen = null }
     // safeDrawing keeps everything clear of the status bar, camera cut-out and Android's navigation buttons.
     Column(
         Modifier
@@ -74,14 +78,18 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
     ) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val go: (Int) -> Unit = { tab = it }
-            when (tab) {
+            when {
+                vm.nasScreen == "login" -> NasLoginScreen(vm)
+                vm.nasScreen == "browse" -> NasBrowseScreen(vm)
+                else -> when (tab) {
                 0 -> PlayerScreen(vm, go)
                 1 -> PlaylistScreen(vm, go)
                 2 -> EqScreen(vm, go)
                 else -> FoldersScreen(vm, go)
+                }
             }
         }
-        BottomNav(tab) { tab = it }
+        BottomNav(tab) { vm.nasScreen = null; tab = it }
     }
 }
 

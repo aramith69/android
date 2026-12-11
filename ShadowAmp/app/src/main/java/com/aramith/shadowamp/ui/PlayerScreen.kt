@@ -84,7 +84,9 @@ fun PlayerScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                         Spectrum(vm.isPlaying)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val title = if (track == null) "SHADOWAMP  ***  PICK YOUR MUSIC FOLDERS IN LIBRARY  ***"
+                        val err = vm.playError
+                        val title = if (err != null) "$err  ***  "
+                        else if (track == null) "SHADOWAMP  ***  PICK YOUR MUSIC FOLDERS IN LIBRARY  ***"
                         else "${vm.currentIndex + 1}. ${track.display} (${Library.formatTime(track.durationMs.takeIf { it > 0 } ?: vm.durationMs)})  ***  "
                         T(
                             title, 22.sp, Pal.Cyan, lcd = true,

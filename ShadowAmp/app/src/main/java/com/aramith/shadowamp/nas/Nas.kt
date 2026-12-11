@@ -1,0 +1,391 @@
+@file:OptIn(UnstableApi::class)
+
+package com.aramith.shadowamp.nas
+
+import android.content.Context
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import com.aramith.shadowamp.FoundFile
+import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.X509TrustManager
+
+/**
+ * Talks to a QNAP NAS the same way Qfile does: File Station sign-in, folder listing and file download.
+ * Sign-in keeps a "remember me" token (encrypted on the phone), not the password.
+ */
+object Nas {
+    const val SCHEME = "qnap"
+
+    data class Settings(
+        val name: String,
+        val host: String,
+        val port: Int,
+        val ssl: Boolean,
+        val user: String,
+        val certSha256: String
+    )
+
+    data class Entry(val name: String, val path: String, val isFolder: Boolean, val size: Long)
+
+    sealed class LoginResult {
+        object Ok : LoginResult()
+        object Need2sv : LoginResult()
+        class Untrusted(val fingerprint: String, val sha256: String) : LoginResult()
+        class Failed(val message: String) : LoginResult()
+    }
+
+    private const val PREFS = "nas"
+    private val AUDIO_EXT = setOf("mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "mka")
+
+    @Volatile private var sid: String? = null
+    @Volatile private var sidAt = 0L
+    @Volatile private var cachedClient: OkHttpClient? = null
+    @Volatile private var cachedFor = ""
+
+    // ---------- Settings ----------
+
+    fun settings(ctx: Context): Settings? {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val host = p.getString("host", null) ?: return null
+        return Settings(
+            p.getString("name", "NAS") ?: "NAS", host, p.getInt("port", 443),
+            p.getBoolean("ssl", true), p.getString("user", "") ?: "", p.getString("cert", "") ?: ""
+        )
+    }
+
+    fun isSignedIn(ctx: Context): Boolean {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return settings(ctx) != null && (p.contains("token") || p.contains("pw"))
+    }
+
+    fun signOut(ctx: Context) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().remove("token").remove("pw").apply()
+        invalidate()
+    }
+
+    fun invalidate() {
+        sid = null
+        sidAt = 0L
+    }
+
+    // ---------- Connection ----------
+
+    private fun base(s: Settings): HttpUrl.Builder =
+        HttpUrl.Builder().scheme(if (s.ssl) "https" else "http").host(s.host).port(s.port)
+
+    fun client(ctx: Context): OkHttpClient {
+        val s = settings(ctx)
+        val key = "${s?.host}|${s?.ssl}|${s?.certSha256}"
+        cachedClient?.let { if (cachedFor == key) return it }
+        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.host ?: "")
+        cachedClient = c
+        cachedFor = key
+        return c
+    }
+
+    /** Lets the player use whatever the current NAS settings are, even after a new sign-in. */
+    fun callFactory(ctx: Context): Call.Factory {
+        val app = ctx.applicationContext
+        return object : Call.Factory {
+            override fun newCall(request: Request): Call = client(app).newCall(request)
+        }
+    }
+
+    private fun buildClient(ssl: Boolean, pinSha: String, host: String): OkHttpClient {
+        val b = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+        if (ssl && pinSha.isNotEmpty()) {
+            // The NAS uses its own certificate: accept exactly the one the person chose to trust.
+            val tm = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                    if (chain.isEmpty() || sha256(chain[0].encoded) != pinSha) {
+                        throw CertificateException("The NAS certificate has changed")
+                    }
+                }
+                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+            }
+            val sc = SSLContext.getInstance("TLS")
+            sc.init(null, arrayOf(tm), SecureRandom())
+            b.sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { h, _ -> h.equals(host, ignoreCase = true) }
+        }
+        return b.build()
+    }
+
+    /** Reads the certificate the NAS presents, without trusting it, so the person can decide. */
+    private fun fetchCertSha(host: String, port: Int): String? {
+        val tm = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        }
+        return try {
+            val sc = SSLContext.getInstance("TLS")
+            sc.init(null, arrayOf(tm), SecureRandom())
+            val c = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+                .sslSocketFactory(sc.socketFactory, tm).hostnameVerifier { _, _ -> true }.build()
+            val url = HttpUrl.Builder().scheme("https").host(host).port(port).build()
+            c.newCall(Request.Builder().url(url).head().build()).execute().use { r ->
+                val cert = r.handshake?.peerCertificates?.firstOrNull() as? X509Certificate
+                cert?.let { sha256(it.encoded) }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ---------- Sign-in ----------
+
+    fun login(
+        ctx: Context, name: String, host: String, portText: String, ssl: Boolean,
+        user: String, password: String, code: String, trustSha: String?
+    ): LoginResult {
+        val h = host.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+        if (h.isEmpty() || user.isBlank() || password.isEmpty()) return LoginResult.Failed("Fill in the address, user name and password.")
+        val ports = portText.trim().toIntOrNull()?.let { listOf(it) }
+            ?: if (ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
+        val pin = trustSha ?: ""
+        var lastError = "Couldn't reach the NAS. Check the address, and on mobile data that your VPN is on."
+        for (port in ports) {
+            val client = buildClient(ssl, pin, h)
+            val url = HttpUrl.Builder().scheme(if (ssl) "https" else "http").host(h).port(port)
+                .addPathSegments("cgi-bin/authLogin.cgi")
+                .addQueryParameter("user", user.trim())
+                .addQueryParameter("pwd", b64(password))
+                .addQueryParameter("remme", "1")
+                .apply { if (code.isNotBlank()) addQueryParameter("security_code", code.trim()) }
+                .build()
+            try {
+                val body = client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+                if (!body.contains("authPassed") && !body.contains("authSid")) {
+                    lastError = "Something answered at port $port, but it isn't the NAS sign-in."
+                    continue
+                }
+                if (tag(body, "need_2sv") == "1") return LoginResult.Need2sv
+                val newSid = tag(body, "authSid")
+                if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) {
+                    return LoginResult.Failed(
+                        if (code.isNotBlank()) "That code or the password was wrong." else "Wrong user name or password."
+                    )
+                }
+                val token = tag(body, "qtoken")
+                val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("name", name.ifBlank { "NAS" }).putString("host", h).putInt("port", port)
+                    .putBoolean("ssl", ssl).putString("user", user.trim()).putString("cert", pin)
+                if (!token.isNullOrEmpty()) e.putString("token", encrypt(token)).remove("pw")
+                else e.putString("pw", encrypt(password)).remove("token")
+                e.apply()
+                sid = newSid
+                sidAt = System.currentTimeMillis()
+                cachedClient = null
+                return LoginResult.Ok
+            } catch (e: SSLException) {
+                if (ssl && pin.isEmpty()) {
+                    val sha = fetchCertSha(h, port)
+                    if (sha != null) return LoginResult.Untrusted(pretty(sha), sha)
+                }
+                lastError = "Secure connection failed: ${e.message ?: "certificate problem"}"
+            } catch (e: IOException) {
+                lastError = "Couldn't reach the NAS (${e.message ?: "no answer"}). On mobile data, check your VPN is on."
+            }
+        }
+        return LoginResult.Failed(lastError)
+    }
+
+    /** A valid session id, signing in again with the saved token when needed. */
+    @Synchronized
+    fun ensureSid(ctx: Context): String {
+        val now = System.currentTimeMillis()
+        sid?.let { if (now - sidAt < 10 * 60_000) return it }
+        val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val token = p.getString("token", null)?.let { decrypt(it) }
+        val pw = p.getString("pw", null)?.let { decrypt(it) }
+        if (token == null && pw == null) throw IOException("Sign in to the NAS again")
+        val url = base(s).addPathSegments("cgi-bin/authLogin.cgi")
+            .addQueryParameter("user", s.user)
+            .addQueryParameter("remme", "1")
+            .apply { if (token != null) addQueryParameter("qtoken", token) else addQueryParameter("pwd", b64(pw!!)) }
+            .build()
+        val body = client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+        val newSid = tag(body, "authSid")
+        if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) throw IOException("The NAS sign-in has expired. Sign in again.")
+        tag(body, "qtoken")?.takeIf { it.isNotEmpty() && it != token }?.let {
+            p.edit().putString("token", encrypt(it)).apply()
+        }
+        sid = newSid
+        sidAt = now
+        return newSid
+    }
+
+    // ---------- Browsing ----------
+
+    private fun util(ctx: Context, build: HttpUrl.Builder.() -> Unit): String {
+        repeat(2) { attempt ->
+            val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+            val url = base(s).addPathSegments("cgi-bin/filemanager/utilRequest.cgi")
+                .addQueryParameter("sid", ensureSid(ctx)).apply(build).build()
+            val body = client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+            val expired = body.trimStart().startsWith("{") &&
+                JSONObject(body).let { it.has("status") && !it.has("datas") && it.optInt("status") != 1 }
+            if (!expired || attempt == 1) return body
+            invalidate()
+        }
+        throw IOException("NAS request failed")
+    }
+
+    /** The shared folders at the top of the NAS (Music, Multimedia, Public…). */
+    fun shares(ctx: Context): List<Entry> {
+        val body = util(ctx) {
+            addQueryParameter("func", "get_tree")
+            addQueryParameter("is_iso", "0")
+            addQueryParameter("node", "share_root")
+        }
+        val arr = try { JSONArray(body) } catch (e: Exception) { throw IOException("The NAS didn't list its folders") }
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            Entry(o.optString("text"), o.optString("id"), true, 0L)
+        }.filter { it.path.isNotEmpty() && !it.name.startsWith("@") && !it.name.startsWith(".") }
+    }
+
+    fun list(ctx: Context, path: String): List<Entry> {
+        val out = ArrayList<Entry>()
+        var start = 0
+        while (true) {
+            val body = util(ctx) {
+                addQueryParameter("func", "get_list")
+                addQueryParameter("is_iso", "0")
+                addQueryParameter("list_mode", "all")
+                addQueryParameter("path", path)
+                addQueryParameter("dir", "ASC")
+                addQueryParameter("sort", "filename")
+                addQueryParameter("hidden_file", "0")
+                addQueryParameter("limit", "1000")
+                addQueryParameter("start", start.toString())
+            }
+            val o = try { JSONObject(body) } catch (e: Exception) { throw IOException("The NAS didn't list $path") }
+            val datas = o.optJSONArray("datas") ?: break
+            for (i in 0 until datas.length()) {
+                val d = datas.getJSONObject(i)
+                val name = d.optString("filename")
+                if (name.isEmpty() || name.startsWith(".") || name.startsWith("@")) continue
+                out.add(Entry(name, "$path/$name", d.optInt("isfolder") == 1, d.optLong("filesize")))
+            }
+            start += datas.length()
+            if (datas.length() == 0 || start >= o.optInt("total", start)) break
+        }
+        return out
+    }
+
+    /** Every music file in [path] (and its subfolders if [recursive]). */
+    fun listAudio(ctx: Context, path: String, recursive: Boolean): List<FoundFile> {
+        val out = ArrayList<FoundFile>()
+        val stack = ArrayDeque<String>()
+        stack.add(path)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            for (e in list(ctx, dir)) {
+                if (e.isFolder) {
+                    if (recursive) stack.add(e.path)
+                } else if (e.name.substringAfterLast('.', "").lowercase() in AUDIO_EXT) {
+                    out.add(FoundFile(trackUri(e.path), e.name, e.size))
+                }
+            }
+        }
+        return out
+    }
+
+    fun trackUri(path: String): String = Uri.Builder().scheme(SCHEME).authority("nas").path(path).build().toString()
+
+    fun folderUri(path: String): String = trackUri(path)
+
+    // ---------- Playback ----------
+
+    /** Turns a qnap:// address into a File Station download, starting part-way in for seeking. */
+    fun resolve(ctx: Context, spec: DataSpec): DataSpec {
+        val path = spec.uri.path ?: throw IOException("Bad NAS address")
+        val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        val parent = path.substringBeforeLast('/', "")
+        val file = path.substringAfterLast('/')
+        val url = base(s).addPathSegments("cgi-bin/filemanager/utilRequest.cgi")
+            .addPathSegment(file)
+            .addQueryParameter("func", "download")
+            .addQueryParameter("sid", ensureSid(ctx))
+            .addQueryParameter("isfolder", "0")
+            .addQueryParameter("compress", "0")
+            .addQueryParameter("source_path", parent)
+            .addQueryParameter("source_file", file)
+            .addQueryParameter("source_total", "1")
+            .apply { if (spec.position > 0) addQueryParameter("offset", spec.position.toString()) }
+            .build()
+        return spec.buildUpon().setUri(Uri.parse(url.toString())).setPosition(0).build()
+    }
+
+    // ---------- Helpers ----------
+
+    private fun tag(xml: String, name: String): String? =
+        Regex("<$name>\\s*(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?\\s*</$name>", RegexOption.DOT_MATCHES_ALL)
+            .find(xml)?.groupValues?.get(1)?.trim()
+
+    private fun b64(s: String) = Base64.encodeToString(s.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
+    private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02X".format(it) }
+
+    private fun pretty(sha: String) = sha.chunked(2).take(8).joinToString(":") + "…"
+
+    private const val KEY = "shadowamp_nas"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(KEY, null) as? SecretKey)?.let { return it }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(
+            KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return kg.generateKey()
+    }
+
+    private fun encrypt(s: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val out = c.doFinal(s.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(s: String): String? = try {
+        val (iv, data) = s.split(":", limit = 2)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        String(c.doFinal(Base64.decode(data, Base64.NO_WRAP)), Charsets.UTF_8)
+    } catch (e: Exception) {
+        null
+    }
+}

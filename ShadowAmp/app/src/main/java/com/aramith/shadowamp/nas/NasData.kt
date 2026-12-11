@@ -1,0 +1,74 @@
+@file:OptIn(UnstableApi::class)
+
+package com.aramith.shadowamp.nas
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import java.io.File
+
+/** Sends phone files to the normal reader and NAS files (qnap://) through the NAS download, with a cache. */
+class RoutingDataSource(private val local: DataSource, private val nas: DataSource) : DataSource {
+    private var current: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        local.addTransferListener(transferListener)
+        nas.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val ds = if (dataSpec.uri.scheme == Nas.SCHEME) nas else local
+        current = ds
+        return ds.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        current?.read(buffer, offset, length) ?: throw IllegalStateException("Not open")
+
+    override fun getUri(): Uri? = current?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            current?.close()
+        } finally {
+            current = null
+        }
+    }
+}
+
+object NasCache {
+    @Volatile private var cache: SimpleCache? = null
+
+    /** Up to 1 GB of recently played NAS music is kept, so replays don't use mobile data. */
+    @Synchronized
+    fun get(ctx: Context): SimpleCache = cache ?: SimpleCache(
+        File(ctx.cacheDir, "nas-audio"),
+        LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L),
+        StandaloneDatabaseProvider(ctx.applicationContext)
+    ).also { cache = it }
+
+    fun factory(ctx: Context): DataSource.Factory {
+        val app = ctx.applicationContext
+        val http = OkHttpDataSource.Factory(Nas.callFactory(app))
+        val resolving = ResolvingDataSource.Factory(http) { spec -> Nas.resolve(app, spec) }
+        val nasFactory = CacheDataSource.Factory()
+            .setCache(get(app))
+            .setUpstreamDataSourceFactory(resolving)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val localFactory = DefaultDataSource.Factory(app)
+        return DataSource.Factory { RoutingDataSource(localFactory.createDataSource(), nasFactory.createDataSource()) }
+    }
+}

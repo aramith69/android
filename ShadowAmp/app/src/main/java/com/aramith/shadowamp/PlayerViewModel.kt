@@ -26,6 +26,7 @@ import androidx.annotation.OptIn
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.aramith.shadowamp.audio.AudioFx
+import com.aramith.shadowamp.nas.Nas
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -71,6 +72,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var scanTotal by mutableIntStateOf(0); private set
     var includeSubfolders by mutableStateOf(prefs.getBoolean("subfolders", true)); private set
     var skipShort by mutableStateOf(prefs.getBoolean("skipShort", true)); private set
+    var scanMessage by mutableStateOf<String?>(null); private set
+    var playError by mutableStateOf<String?>(null); private set
+
+    // ---- NAS (QNAP) ----
+    var nasScreen by mutableStateOf<String?>(null)   // "login" or "browse"
+    var nasBusy by mutableStateOf(false); private set
+    var nasError by mutableStateOf<String?>(null); private set
+    var nasNeedCode by mutableStateOf(false); private set
+    var nasCertPrompt by mutableStateOf<String?>(null); private set
+    private var nasCertSha: String? = null
+    var nasSignedIn by mutableStateOf(Nas.isSignedIn(app)); private set
+    var nasLabel by mutableStateOf(Nas.settings(app)?.let { "${it.name} · ${it.host}" } ?: ""); private set
+    var nasPath by mutableStateOf<String?>(null); private set
+    val nasEntries = mutableStateListOf<Nas.Entry>()
+    var nasName by mutableStateOf(Nas.settings(app)?.name ?: "My NAS")
+    var nasHost by mutableStateOf(Nas.settings(app)?.host ?: "")
+    var nasUser by mutableStateOf(Nas.settings(app)?.user ?: "")
+    var nasPassword by mutableStateOf("")
+    var nasPort by mutableStateOf("")
+    var nasSsl by mutableStateOf(Nas.settings(app)?.ssl ?: true)
+    var nasCode by mutableStateOf("")
 
     // ---- Equalizer (mirrors AudioFx) ----
     var eqOn by mutableStateOf(AudioFx.eqOn); private set
@@ -134,6 +156,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         kbps = if (br > 0) br / 1000 else 0
         khz = fmt?.sampleRate?.takeIf { it > 0 }?.let { (it + 500) / 1000 } ?: 0
         stereo = (fmt?.channelCount ?: 2) != 1
+        playError = c.playerError?.let {
+            if (track?.uri?.startsWith(Nas.SCHEME + ":") == true) "CAN'T REACH THE NAS · CHECK WI-FI OR VPN"
+            else "CAN'T PLAY THIS FILE"
+        }
 
         if (++pollCount % 20 == 0) saveQueuePosition()
     }
@@ -281,6 +307,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun rescan() {
         if (scanning) return
         scanning = true
+        scanMessage = null
         scanDone = 0
         scanTotal = 0
         val targets = folders.filter { it.enabled }.toList()
@@ -289,9 +316,26 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val previous = allTracks.associateBy { it.uri }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                val found = targets.map { f -> f to Library.listAudio(ctx, Uri.parse(f.uri), recursive) }
-                withContext(Dispatchers.Main) { scanTotal = found.sumOf { it.second.size } }
+                val failed = ArrayList<MusicFolder>()
+                val found = targets.mapNotNull { f ->
+                    try {
+                        val files = if (f.uri.startsWith(Nas.SCHEME + ":")) Nas.listAudio(ctx, Uri.parse(f.uri).path ?: "/", recursive)
+                        else Library.listAudio(ctx, Uri.parse(f.uri), recursive)
+                        f to files
+                    } catch (e: Exception) {
+                        failed.add(f)
+                        null
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    scanTotal = found.sumOf { it.second.size }
+                    scanMessage = if (failed.isEmpty()) null
+                    else "COULDN'T REACH: " + failed.joinToString(", ") { it.name.uppercase() } + " · KEPT THE LAST LIST"
+                }
                 val tracks = ArrayList<Track>()
+                // A folder we couldn't reach (NAS offline) keeps what it had last time.
+                val failedUris = failed.map { it.uri }.toSet()
+                tracks.addAll(allTracks.filter { it.folderUri in failedUris })
                 var done = 0
                 for ((folder, files) in found) {
                     for (file in files) {
@@ -358,6 +402,98 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
         }.getOrNull()
         queue.addAll(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+    }
+
+    // ---- NAS ----
+    fun openNas() {
+        nasError = null
+        if (Nas.isSignedIn(ctx)) {
+            nasScreen = "browse"
+            nasOpen(null)
+        } else {
+            nasScreen = "login"
+        }
+    }
+
+    fun nasLogin() {
+        if (nasBusy) return
+        nasBusy = true
+        nasError = null
+        val trust = nasCertSha
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                Nas.login(ctx, nasName, nasHost, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust)
+            }
+            nasBusy = false
+            when (r) {
+                is Nas.LoginResult.Ok -> {
+                    nasPassword = ""
+                    nasCode = ""
+                    nasNeedCode = false
+                    nasCertPrompt = null
+                    nasSignedIn = true
+                    nasLabel = Nas.settings(ctx)?.let { "${it.name} · ${it.host}" } ?: ""
+                    nasScreen = "browse"
+                    nasOpen(null)
+                }
+                is Nas.LoginResult.Need2sv -> {
+                    nasNeedCode = true
+                    nasError = "Enter the 6-digit code from your authenticator app."
+                }
+                is Nas.LoginResult.Untrusted -> {
+                    nasCertSha = r.sha256
+                    nasCertPrompt = r.fingerprint
+                }
+                is Nas.LoginResult.Failed -> nasError = r.message
+            }
+        }
+    }
+
+    /** The person checked the NAS's own certificate and wants to trust it. */
+    fun nasTrustCertificate() {
+        nasCertPrompt = null
+        nasLogin()
+    }
+
+    fun nasOpen(path: String?) {
+        nasBusy = true
+        nasError = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { if (path == null) Nas.shares(ctx) else Nas.list(ctx, path).filter { it.isFolder } }
+            }
+            nasBusy = false
+            result.onSuccess {
+                nasPath = path
+                nasEntries.clear()
+                nasEntries.addAll(it)
+            }.onFailure {
+                nasError = it.message ?: "Couldn't reach the NAS."
+            }
+        }
+    }
+
+    fun nasUp() {
+        val p = nasPath ?: run { nasScreen = null; return }
+        val parent = p.substringBeforeLast('/', "")
+        nasOpen(if (parent.isEmpty()) null else parent)
+    }
+
+    fun nasUseFolder() {
+        val p = nasPath ?: return
+        val uri = Nas.folderUri(p)
+        nasScreen = null
+        if (folders.any { it.uri == uri }) return
+        val (name, path) = Library.describe(Uri.parse(uri))
+        folders.add(MusicFolder(uri, name, path, true, 0))
+        saveFolders()
+        rescan()
+    }
+
+    fun nasSignOut() {
+        Nas.signOut(ctx)
+        nasSignedIn = false
+        nasScreen = "login"
     }
 
     // ---- Equalizer ----

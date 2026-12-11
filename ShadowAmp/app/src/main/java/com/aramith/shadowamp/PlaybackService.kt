@@ -11,6 +11,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.audio.AudioProcessor
@@ -19,12 +20,15 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aramith.shadowamp.audio.AudioFx
 import com.aramith.shadowamp.audio.EqProcessor
+import com.aramith.shadowamp.nas.Nas
+import com.aramith.shadowamp.nas.NasCache
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.min
@@ -32,6 +36,7 @@ import kotlin.math.min
 /** Plays music in the background, with the notification and lock-screen controls. */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var retried: String? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val fadeTick = object : Runnable {
@@ -59,6 +64,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         val player = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(NasCache.factory(this)))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -73,6 +79,22 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 AudioFx.replayGainDb = replayGain(tracks)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                retried = null
+            }
+
+            // A NAS track can fail when the sign-in has timed out: sign in again and retry once.
+            override fun onPlayerError(error: PlaybackException) {
+                val p = session?.player ?: return
+                val id = p.currentMediaItem?.mediaId ?: return
+                if (id.startsWith(Nas.SCHEME + ":") && retried != id) {
+                    retried = id
+                    Nas.invalidate()
+                    p.prepare()
+                    p.play()
+                }
             }
         })
 

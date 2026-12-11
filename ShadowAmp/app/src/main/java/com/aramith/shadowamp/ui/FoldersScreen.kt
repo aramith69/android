@@ -50,6 +50,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     else -> "LIBRARY UP TO DATE"
                 }
                 T(status, 18.sp, if (vm.scanning) Pal.Magenta else Pal.Cyan, lcd = true)
+                vm.scanMessage?.let { T(it, 16.sp, Pal.Magenta, lcd = true, maxLines = 3) }
                 val frac = when {
                     !vm.scanning -> if (vm.folders.isEmpty()) 0f else 1f
                     vm.scanTotal == 0 -> 0.05f
@@ -67,7 +68,7 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 if (vm.folders.isEmpty()) {
                     item {
                         T(
-                            "Tap ADD FOLDER and choose where your music is: your Music folder, Downloads, or a folder on your SD card. Add as many as you like.",
+                            "Tap PHONE FOLDER to pick music on this phone or its SD card, or NAS FOLDER to sign in to your QNAP and pick a folder there. Add as many as you like.",
                             14.sp, Pal.Muted, maxLines = 5, modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -101,12 +102,19 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 val m = Modifier.weight(1f).height(48.dp)
                 Bevel({ pick.launch(null) }, m) {
                     Ico(Icons.Plus, Pal.Magenta, 16.dp)
-                    T("ADD FOLDER", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
+                    T("PHONE FOLDER", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
                 }
-                Bevel({ vm.rescan() }, m) {
-                    Ico(Icons.Rescan, Pal.Text, 16.dp)
-                    T("RESCAN", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
+                Bevel({ vm.openNas() }, m) {
+                    Ico(Icons.Plus, Pal.Cyan, 16.dp)
+                    T("NAS FOLDER", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
                 }
+            }
+            Bevel({ vm.rescan() }, Modifier.fillMaxWidth().height(44.dp)) {
+                Ico(Icons.Rescan, Pal.Text, 16.dp)
+                T("RESCAN ALL FOLDERS", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp)
+            }
+            if (vm.nasSignedIn) {
+                T("NAS: ${vm.nasLabel}", 12.sp, Pal.Muted, modifier = Modifier.clickable { vm.openNas() })
             }
         }
 
