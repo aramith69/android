@@ -101,6 +101,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasSsl by mutableStateOf(Nas.settings(app)?.ssl ?: true)
     var nasCode by mutableStateOf("")
 
+    // ---- Away access through QNAP's SmartURL relay ----
+    var nasHasRelay by mutableStateOf(Nas.hasRelay(app)); private set
+    var relayMessage by mutableStateOf<String?>(null); private set
+    var relayBusy by mutableStateOf(false); private set
+    var nasSmartUrl by mutableStateOf(
+        Nas.settings(app)?.remote?.substringBefore(".myqnapcloud.com", "")?.takeIf { it.isNotEmpty() }
+            ?.let { "qlink.to/$it" } ?: "qlink.to/"
+    )
+    private var relayTried = ""
+
     // ---- Equalizer (mirrors AudioFx) ----
     var eqOn by mutableStateOf(AudioFx.eqOn); private set
     var eqAuto by mutableStateOf(AudioFx.autoPreamp); private set
@@ -440,6 +450,40 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             List(arr.length()) { arr.getString(it) }.mapNotNull { byUri[it] }
         }.getOrNull()
         queue.addAll(if (saved.isNullOrEmpty()) enabledTracks() else saved)
+    }
+
+    // ---- Away access ----
+    fun openRelaySetup() {
+        relayMessage = null
+        relayTried = ""
+        nasScreen = "relay"
+    }
+
+    /** The QNAP sign-in reached the NAS through the relay: check it and save it. */
+    fun relayFound(base: String, force: Boolean = false) {
+        if (relayBusy || (!force && base == relayTried)) return
+        relayTried = base
+        relayBusy = true
+        relayMessage = "CHECKING THE RELAY…"
+        val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(base) }.getOrNull()
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) { Nas.setRelay(ctx, base, cookies) }
+            relayBusy = false
+            if (err == null) {
+                nasHasRelay = true
+                relayMessage = null
+                nasError = null
+                nasScreen = "browse"
+                nasOpen(nasPath)
+            } else {
+                relayMessage = err
+            }
+        }
+    }
+
+    fun removeRelay() {
+        Nas.clearRelay(ctx)
+        nasHasRelay = false
     }
 
     // ---- Watch ----

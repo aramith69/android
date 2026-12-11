@@ -121,7 +121,7 @@ object WatchNet {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 cm.bindProcessToNetwork(network)
-                Nas.invalidate()
+                Nas.recheckRoute()
             }
             override fun onLost(network: Network) {
                 cm.bindProcessToNetwork(null)

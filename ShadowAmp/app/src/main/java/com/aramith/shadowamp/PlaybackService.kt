@@ -92,7 +92,7 @@ class PlaybackService : MediaSessionService() {
                 val id = p.currentMediaItem?.mediaId ?: return
                 if (id.startsWith(Nas.SCHEME + ":") && retried != id) {
                     retried = id
-                    Nas.invalidate()
+                    Nas.recheckRoute()
                     p.prepare()
                     p.play()
                 }

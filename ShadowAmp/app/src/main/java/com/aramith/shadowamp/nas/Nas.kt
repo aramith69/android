@@ -17,6 +17,8 @@ import com.aramith.shadowamp.FoundFile
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -64,10 +66,18 @@ object Nas {
         val certSha256: String,
         val remote: String,
         val remotePort: Int,
-        val useRemote: Boolean
+        val useRemote: Boolean,
+        val relay: String,
+        val useRelay: Boolean
     ) {
-        val activeHost: String get() = if (useRemote && remote.isNotEmpty()) remote else host
+        val onRelay: Boolean get() = useRelay && relay.isNotEmpty()
+        val activeHost: String get() = when {
+            onRelay -> relay.toHttpUrlOrNull()?.host ?: relay
+            useRemote && remote.isNotEmpty() -> remote
+            else -> host
+        }
         val activePort: Int get() = if (useRemote && remote.isNotEmpty()) remotePort else port
+        val route: String get() = if (onRelay) "relay" else if (useRemote && remote.isNotEmpty()) "remote" else "lan"
     }
 
     data class Entry(val name: String, val path: String, val isFolder: Boolean, val size: Long)
@@ -96,7 +106,8 @@ object Nas {
         return Settings(
             p.getString("name", "NAS") ?: "NAS", host, p.getInt("port", 443),
             p.getBoolean("ssl", true), p.getString("user", "") ?: "", p.getString("cert", "") ?: "",
-            p.getString("remote", "") ?: "", p.getInt("rport", 0), p.getBoolean("useRemote", false)
+            p.getString("remote", "") ?: "", p.getInt("rport", 0), p.getBoolean("useRemote", false),
+            p.getString("relay", "") ?: "", p.getBoolean("useRelay", false)
         )
     }
 
@@ -114,6 +125,12 @@ object Nas {
     fun invalidate() {
         sid = null
         sidAt = 0L
+        routeCheck = true
+    }
+
+    /** Re-check which route works, keeping the session (e.g. after a network error). */
+    fun recheckRoute() {
+        routeCheck = true
     }
 
     // ---------- Phone → watch ----------
@@ -125,6 +142,10 @@ object Nas {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         o.put("name", s.name).put("host", s.host).put("port", s.port).put("ssl", s.ssl).put("user", s.user)
             .put("cert", s.certSha256).put("remote", s.remote).put("rport", s.remotePort)
+        if (s.relay.isNotEmpty()) {
+            o.put("relay", s.relay)
+            (relayCookies(ctx, s.relay) ?: "").let { o.put("relayCookies", it) }
+        }
         p.getString("token", null)?.let { decrypt(it) }?.let { o.put("token", it) }
         p.getString("pw", null)?.let { decrypt(it) }?.let { o.put("pw", it) }
         (sid ?: p.getString("sid", null)?.let { decrypt(it) })?.let { o.put("sid", it) }
@@ -140,6 +161,8 @@ object Nas {
             .putString("user", o.optString("user")).putString("cert", o.optString("cert"))
             .putString("remote", o.optString("remote")).putInt("rport", o.optInt("rport", 0))
             .putBoolean("useRemote", false).putBoolean("wifi", false)
+            .putString("relay", o.optString("relay")).putString("relayCookies", o.optString("relayCookies"))
+            .putBoolean("useRelay", false)
         o.optString("token").takeIf { it.isNotEmpty() }?.let { e.putString("token", encrypt(it)) }
         o.optString("pw").takeIf { it.isNotEmpty() }?.let { e.putString("pw", encrypt(it)) }
         o.optString("sid").takeIf { it.isNotEmpty() }?.let { e.putString("sid", encrypt(it)) }
@@ -153,15 +176,72 @@ object Nas {
     // ---------- Connection ----------
 
     private fun base(s: Settings): HttpUrl.Builder =
-        HttpUrl.Builder().scheme(if (s.ssl) "https" else "http").host(s.activeHost).port(s.activePort)
+        if (s.onRelay) s.relay.toHttpUrl().newBuilder()
+        else HttpUrl.Builder().scheme(if (s.ssl) "https" else "http").host(s.activeHost).port(s.activePort)
+
+    // ---------- QNAP relay (SmartURL) ----------
+
+    const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    /** Cookies for the relay: the phone's web sign-in, or the copy the phone sent to the watch. */
+    private fun relayCookies(ctx: Context, url: String): String? {
+        val live = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+        if (!live.isNullOrEmpty()) return live
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("relayCookies", null)
+    }
+
+    /**
+     * Saves the relay address found after the QNAP-account sign-in, and checks that the NAS
+     * answers through it. Blocking: call off the main thread.
+     */
+    fun setRelay(ctx: Context, relayBase: String, cookies: String?): String? {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val before = settings(ctx) ?: return "Sign in to your NAS at home first."
+        p.edit().putString("relay", relayBase.trimEnd('/')).putString("relayCookies", cookies ?: "")
+            .putBoolean("useRelay", true).commit()
+        cachedClient = null
+        return try {
+            if (!reachable(ctx)) throw IOException("no sign-in page through the relay")
+            p.edit().putBoolean("useRelay", before.onRelay).commit()
+            cachedClient = null
+            null
+        } catch (e: Exception) {
+            p.edit().putBoolean("useRelay", before.onRelay).commit()
+            cachedClient = null
+            "The relay opened, but the NAS didn't answer through it (${e.message ?: "unknown"})."
+        }
+    }
+
+    fun hasRelay(ctx: Context) = !settings(ctx)?.relay.isNullOrEmpty()
+
+    fun clearRelay(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("relay").remove("relayCookies").putBoolean("useRelay", false).commit()
+        cachedClient = null
+    }
 
     fun client(ctx: Context): OkHttpClient {
         val s = settings(ctx)
-        val wifi = if (s != null && !s.useRemote &&
+        val wifi = if (s != null && s.route == "lan" &&
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("wifi", false)) wifiNetwork(ctx) else null
-        val key = "${s?.activeHost}|${s?.ssl}|${s?.certSha256}|$wifi"
+        val key = "${s?.route}|${s?.activeHost}|${s?.ssl}|${s?.certSha256}|$wifi"
         cachedClient?.let { if (cachedFor == key) return it }
-        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.activeHost ?: "", wifi)
+        var c = buildClient(s?.ssl == true || s?.onRelay == true, s?.certSha256 ?: "", s?.activeHost ?: "", wifi)
+        if (s?.onRelay == true) {
+            val app = ctx.applicationContext
+            c = c.newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                val b = req.newBuilder().header("User-Agent", DESKTOP_UA)
+                relayCookies(app, req.url.toString())?.let { b.header("Cookie", it) }
+                val resp = chain.proceed(b.build())
+                // Keep the relay's cookies fresh, as a browser would.
+                resp.headers("Set-Cookie").forEach { sc ->
+                    runCatching { android.webkit.CookieManager.getInstance().setCookie(req.url.toString(), sc) }
+                }
+                resp
+            }.build()
+        }
         cachedClient = c
         cachedFor = key
         return c
@@ -358,6 +438,10 @@ object Nas {
     /** A valid session id, signing in again with the saved token when needed. */
     @Synchronized
     fun ensureSid(ctx: Context): String {
+        if (routeCheck) {
+            routeCheck = false
+            ensureRoute(ctx)
+        }
         val now = System.currentTimeMillis()
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val hasToken = prefs.contains("token")
@@ -372,33 +456,60 @@ object Nas {
             }
         }
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
-        try {
-            return tokenLogin(ctx, s)
+        return try {
+            tokenLogin(ctx, s)
         } catch (e: AuthException) {
             throw e
         } catch (e: IOException) {
-            // Moved between home Wi-Fi and mobile data: try the other address.
-            if (s.remote.isEmpty()) throw e
-            val other = !s.useRemote
-            val otherHost = if (other) s.remote else s.host
-            val known = if (other) s.remotePort else s.port
-            val ports = (listOf(known) + if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)).filter { it > 0 }.distinct()
-            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            for (port in ports) {
-                p.edit().putBoolean("useRemote", other).putInt(if (other) "rport" else "port", port).commit()
-                cachedClient = null
-                try {
-                    return tokenLogin(ctx, settings(ctx)!!)
-                } catch (e2: AuthException) {
-                    throw e2
-                } catch (e2: IOException) {
-                    // try the next port
-                }
-            }
-            p.edit().putBoolean("useRemote", s.useRemote).putInt(if (other) "rport" else "port", known).commit()
-            cachedClient = null
-            throw IOException("Couldn't reach the NAS at ${s.host}" + if (s.remote.isNotEmpty()) " or $otherHost" else "")
+            ensureRoute(ctx)
+            tokenLogin(ctx, settings(ctx)!!)
         }
+    }
+
+    @Volatile private var routeCheck = true
+
+    /** Does the NAS answer on this route? (Just the sign-in page, no password sent.) */
+    private fun reachable(ctx: Context): Boolean = try {
+        val s = settings(ctx)!!
+        val url = base(s).addPathSegments("cgi-bin/authLogin.cgi").build()
+        val c = client(ctx).newBuilder().callTimeout(9, TimeUnit.SECONDS).connectTimeout(5, TimeUnit.SECONDS).build()
+        c.newCall(Request.Builder().url(url).build()).execute().use { (it.body?.string() ?: "").contains("authPassed") }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Moved between home Wi-Fi and mobile data: use home, away or the QNAP relay, whichever answers. */
+    private fun ensureRoute(ctx: Context) {
+        val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        if (reachable(ctx)) return
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val defaults = if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
+        val order = listOf("lan", "remote", "relay").filter {
+            it != s.route && (it == "lan" || (it == "remote" && s.remote.isNotEmpty()) || (it == "relay" && s.relay.isNotEmpty()))
+        }
+        for (r in order) {
+            val ports: List<Int> = when (r) {
+                "relay" -> listOf(0)
+                "lan" -> (listOf(s.port) + defaults).filter { it > 0 }.distinct()
+                else -> (listOf(s.remotePort) + defaults).filter { it > 0 }.distinct()
+            }
+            for (port in ports) {
+                setRoute(p, r, port)
+                if (reachable(ctx)) return
+            }
+        }
+        setRoute(p, s.route, if (s.route == "remote") s.remotePort else s.port)
+        throw IOException("Can't reach the NAS at home" +
+            (if (s.remote.isNotEmpty()) ", away" else "") +
+            (if (s.relay.isNotEmpty()) " or through the QNAP relay" else ". Set up away access in Library › NAS folder"))
+    }
+
+    private fun setRoute(p: android.content.SharedPreferences, route: String, port: Int) {
+        val e = p.edit().putBoolean("useRemote", route == "remote").putBoolean("useRelay", route == "relay")
+        if (route == "lan" && port > 0) e.putInt("port", port)
+        if (route == "remote" && port > 0) e.putInt("rport", port)
+        e.commit()
+        cachedClient = null
     }
 
     class AuthException(message: String) : IOException(message) {
@@ -438,11 +549,17 @@ object Nas {
     // ---------- Browsing ----------
 
     private fun util(ctx: Context, build: HttpUrl.Builder.() -> Unit): String {
-        repeat(2) { attempt ->
+        for (attempt in 0..1) {
             val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
             val url = base(s).addPathSegments("cgi-bin/filemanager/utilRequest.cgi")
                 .addQueryParameter("sid", ensureSid(ctx)).apply(build).build()
-            val body = client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+            val body = try {
+                client(ctx).newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+            } catch (e: IOException) {
+                if (attempt == 1) throw e
+                recheckRoute()
+                continue
+            }
             val expired = body.trimStart().startsWith("{") &&
                 JSONObject(body).let { it.has("status") && !it.has("datas") && it.optInt("status") != 1 }
             if (!expired || attempt == 1) return body
@@ -570,7 +687,7 @@ object Nas {
 
     fun activeLabel(ctx: Context): String {
         val s = settings(ctx) ?: return ""
-        return "${s.name} · ${s.activeHost}"
+        return if (s.onRelay) "${s.name} · QNAP relay" else "${s.name} · ${s.activeHost}"
     }
 
     private fun b64(s: String) = Base64.encodeToString(s.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)

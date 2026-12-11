@@ -111,6 +111,16 @@ fun NasBrowseScreen(vm: PlayerViewModel) {
                     13.sp, if (ok) Pal.Magenta else Pal.Dim, FontWeight.Bold, spacing = 2.sp
                 )
             }
+            if (vm.nasHasRelay) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    T("AWAY ACCESS: QNAP RELAY ✓", 16.sp, Pal.Cyan, lcd = true, modifier = Modifier.weight(1f))
+                    Bevel({ vm.openRelaySetup() }, Modifier.height(40.dp).weight(0.6f)) { T("REDO", 11.sp, Pal.Text, FontWeight.Bold) }
+                }
+            } else {
+                Bevel({ vm.openRelaySetup() }, Modifier.fillMaxWidth().height(48.dp)) {
+                    T("SET UP AWAY ACCESS (QNAP ACCOUNT)", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
+                }
+            }
             Bevel({ vm.nasSignOut() }, Modifier.fillMaxWidth().height(44.dp)) {
                 T("SIGN OUT OF NAS", 12.sp, Pal.Muted, FontWeight.Bold, spacing = 1.sp)
             }
