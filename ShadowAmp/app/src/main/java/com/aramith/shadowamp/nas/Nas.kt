@@ -116,6 +116,62 @@ object Nas {
         return settings(ctx) != null && (p.contains("token") || p.contains("pw"))
     }
 
+    /** The sign-in through the saved QNAP relay. Null if the relay didn't answer as the NAS. */
+    private fun loginViaRelay(
+        ctx: Context, name: String, h: String, r: String, ssl: Boolean,
+        user: String, password: String, code: String, pin: String
+    ): LoginResult? {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val relay = p.getString("relay", "").orEmpty().trimEnd('/')
+        val base = relay.toHttpUrlOrNull() ?: return null
+        val app = ctx.applicationContext
+        val client = buildClient(true, "", base.host, null).newBuilder().addInterceptor { chain ->
+            val req = chain.request()
+            val b = req.newBuilder().header("User-Agent", DESKTOP_UA)
+            relayCookies(app, req.url.toString())?.let { b.header("Cookie", it) }
+            chain.proceed(b.build())
+        }.callTimeout(20, TimeUnit.SECONDS).build()
+        val url = base.newBuilder().addPathSegments("cgi-bin/authLogin.cgi")
+            .addQueryParameter("user", user.trim())
+            .addQueryParameter("pwd", b64(password))
+            .addQueryParameter("remme", "1")
+            .addQueryParameter("serviceKey", "1")
+            .addQueryParameter("r", Math.random().toString())
+            .apply { if (code.isNotBlank()) addQueryParameter("security_code", code.trim().replace(" ", "")) }
+            .build()
+        val body = try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.string() ?: "" }
+        } catch (e: Exception) {
+            return null
+        }
+        if (!body.contains("authPassed") && !body.contains("authSid")) return null
+        if (tag(body, "need_2sv") == "1" && tag(body, "authPassed") != "1") {
+            return if (code.isBlank()) LoginResult.Need2sv
+            else LoginResult.Failed("The NAS didn't accept that code. Codes change every 30 seconds: type the newest one and tap CONNECT straight away.")
+        }
+        val newSid = tag(body, "authSid")
+        if (tag(body, "authPassed") != "1" || newSid.isNullOrEmpty()) {
+            return LoginResult.Failed(if (code.isNotBlank()) "That code or the password was wrong." else "Wrong user name or password.")
+        }
+        val token = tag(body, "qtoken")
+        val e = p.edit()
+            .putString("name", name.ifBlank { "NAS" }).putString("host", h).putString("remote", r)
+            .putBoolean("useRemote", false).putBoolean("useRelay", true)
+            .putBoolean("ssl", ssl).putString("user", user.trim()).putString("cert", pin)
+            .putBoolean("wifi", false)
+        if (!p.contains("port")) e.putInt("port", if (ssl) 443 else 8080)
+        if (!token.isNullOrEmpty()) e.putString("token", encrypt(token)).remove("pw")
+        else e.putString("pw", encrypt(password)).remove("token")
+        e.putString("sid", encrypt(newSid))
+        triedStoredSid = false
+        e.apply()
+        sid = newSid
+        sidAt = System.currentTimeMillis()
+        cachedClient = null
+        needsSignIn = false
+        return LoginResult.Ok
+    }
+
     fun signOut(ctx: Context) {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         p.edit().remove("token").remove("pw").remove("sid").apply()
@@ -375,6 +431,12 @@ object Nas {
         // Local address directly, then over the Wi-Fi itself (around a VPN), then the remote address.
         // On Wi-Fi: straight over the Wi-Fi first (gets around a VPN), then the normal route, then the away address.
         // On mobile data: the away address first, as the home address can't work there.
+        val hasRelay = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("relay", "").orEmpty().isNotEmpty()
+        if (wifi == null && hasRelay) {
+            // On mobile data the relay is the way in (no ports are open at home): try it first.
+            progress("TRYING THE QNAP RELAY")
+            loginViaRelay(ctx, name, h, r, ssl, user, password, code, pin)?.let { return it }
+        }
         val routes = ArrayList<Triple<String, Network?, String>>()
         val hasRemote = r.isNotEmpty() && !r.equals(h, true)
         if (wifi != null) {
@@ -445,6 +507,16 @@ object Nas {
             }
         }
         if (lastError.isNotEmpty()) tried.add(lastError)
+        // Away from home with no open ports: sign in through the QNAP relay, if it was set up before.
+        if (hasRelay) {
+            if (wifi != null) {
+                progress("TRYING THE QNAP RELAY")
+                loginViaRelay(ctx, name, h, r, ssl, user, password, code, pin)?.let { return it }
+            }
+            progress("RENEWING THE QNAP RELAY")
+            if (RelayRefresher.refresh(ctx)) loginViaRelay(ctx, name, h, r, ssl, user, password, code, pin)?.let { return it }
+            tried.add("QNAP relay: no answer (it may need REDO, with Wi-Fi off)")
+        }
         val hint = if (!ssl) "" else " If Qfile connects with SSL off, or uses a different port, enter that port above."
         val vpnHint = if (wifi != null && tried.any { it.contains("normal route") && it.contains("timed out") })
             "\nThe home address times out through the VPN. In your VPN app, allow local network (LAN) access or exclude ShadowAmp." else ""
