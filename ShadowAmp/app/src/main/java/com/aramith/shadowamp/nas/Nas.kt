@@ -531,6 +531,7 @@ object Nas {
         // One refused sign-in is enough: trying again (from several songs at once) would look like
         // someone guessing passwords, and NetWatch would block this phone. Wait for a fresh sign-in.
         if (needsSignIn) throw IOException("The NAS sign-in has expired. Sign in again in Library › NAS folder.")
+        if (lastOnWifi != null && lastOnWifi != onWifi(ctx)) routeCheck = true // moved between Wi-Fi and mobile data
         if (routeCheck) {
             routeCheck = false
             ensureRoute(ctx)
@@ -564,6 +565,7 @@ object Nas {
     }
 
     @Volatile private var routeCheck = true
+    @Volatile private var lastOnWifi: Boolean? = null
     /** The session before the last reset: reused when there is nothing to sign in again with. */
     @Volatile private var lastSid: String? = null
 
@@ -597,10 +599,27 @@ object Nas {
     /** Moved between home Wi-Fi and mobile data: use home, away or the QNAP relay, whichever answers. */
     private fun ensureRoute(ctx: Context) {
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
-        if (reachable(ctx)) return
+        // Stick with the connection that works: a slow answer or a one-off drop isn't a reason to switch.
+        // Only look elsewhere if it fails twice in a row, or if the phone moved between Wi-Fi and mobile data.
+        val wifiNow = onWifi(ctx)
+        val moved = lastOnWifi != null && lastOnWifi != wifiNow
+        lastOnWifi = wifiNow
+        val fitsNetwork = if (wifiNow) true else s.route != "lan" // the home address can't work on mobile data
+        val p0 = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (moved && wifiNow && s.route != "lan") {
+            // Just got home: the home address is faster and never expires, so use it if it answers.
+            for (port in (listOf(s.port) + (if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80))).filter { it > 0 }.distinct()) {
+                setRoute(p0, "lan", port)
+                if (reachable(ctx)) return
+            }
+            setRoute(p0, s.route, if (s.route == "remote") s.remotePort else s.port)
+        }
+        if (fitsNetwork && (reachable(ctx) || (!moved && reachable(ctx)))) return
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val defaults = if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
-        val order = listOf("lan", "remote", "relay").filter {
+        // On Wi-Fi: home first. On mobile data: the relay first (no ports are open at home), never the home address.
+        val preferred = if (wifiNow) listOf("lan", "relay", "remote") else listOf("relay", "remote")
+        val order = preferred.filter {
             it != s.route && (it == "lan" || (it == "remote" && s.remote.isNotEmpty()) || (it == "relay" && s.relay.isNotEmpty()))
         }
         for (r in order) {
