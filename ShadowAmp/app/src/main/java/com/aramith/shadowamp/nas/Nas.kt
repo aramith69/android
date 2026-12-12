@@ -602,7 +602,8 @@ object Nas {
         // Stick with the connection that works: a slow answer or a one-off drop isn't a reason to switch.
         // Only look elsewhere if it fails twice in a row, or if the phone moved between Wi-Fi and mobile data.
         val wifiNow = onWifi(ctx)
-        val moved = lastOnWifi != null && lastOnWifi != wifiNow
+        // The first check after the app starts counts as a move, so on Wi-Fi the home address is tried first.
+        val moved = lastOnWifi != wifiNow
         lastOnWifi = wifiNow
         val fitsNetwork = if (wifiNow) true else s.route != "lan" // the home address can't work on mobile data
         val p0 = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
