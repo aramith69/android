@@ -123,6 +123,7 @@ object Nas {
     }
 
     fun invalidate() {
+        if (sid != null) lastSid = sid
         sid = null
         sidAt = 0L
         routeCheck = true
@@ -474,6 +475,10 @@ object Nas {
             }
         }
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        if (!prefs.contains("token") && !prefs.contains("pw")) {
+            // Nothing to sign in with (2-step account without a saved token): keep the old session.
+            lastSid?.let { sid = it; sidAt = now; return it }
+        }
         return try {
             tokenLogin(ctx, s)
         } catch (e: AuthException) {
@@ -485,6 +490,8 @@ object Nas {
     }
 
     @Volatile private var routeCheck = true
+    /** The session before the last reset: reused when there is nothing to sign in again with. */
+    @Volatile private var lastSid: String? = null
 
     /** For diagnosis: what the relay sends back for the sign-in page, as status and the start of the reply. */
     fun relayProbe(ctx: Context, relayBase: String, cookies: String?): String = try {

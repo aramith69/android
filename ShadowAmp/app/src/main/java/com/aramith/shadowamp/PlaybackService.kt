@@ -36,7 +36,8 @@ import kotlin.math.min
 /** Plays music in the background, with the notification and lock-screen controls. */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
-    private var retried: String? = null
+    private var retries = 0
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val handler = Handler(Looper.getMainLooper())
 
     private val fadeTick = object : Runnable {
@@ -83,19 +84,30 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                retried = null
+                retries = 0
             }
 
-            // A NAS track can fail when the sign-in has timed out: sign in again and retry once.
+            override fun onPlaybackStateChanged(state: Int) {
+                // Playing again: the next drop gets the full set of retries.
+                if (state == Player.STATE_READY) retries = 0
+            }
+
+            // A NAS song stops when the relay expires, the session ends or the phone changes network.
+            // Find the connection again and carry on from the same spot: up to 4 tries, a little apart.
             override fun onPlayerError(error: PlaybackException) {
                 val p = session?.player ?: return
                 val id = p.currentMediaItem?.mediaId ?: return
-                if (id.startsWith(Nas.SCHEME + ":") && retried != id) {
-                    retried = id
-                    Nas.recheckRoute()
-                    p.prepare()
-                    p.play()
-                }
+                if (!id.startsWith(Nas.SCHEME + ":") || retries >= 4 || Nas.needsSignIn) return
+                retries++
+                val pos = p.currentPosition
+                Nas.recheckRoute()
+                retryHandler.postDelayed({
+                    val q = session?.player ?: return@postDelayed
+                    if (q.currentMediaItem?.mediaId != id) return@postDelayed
+                    q.seekTo(pos)
+                    q.prepare()
+                    q.play()
+                }, longArrayOf(1_000, 4_000, 10_000, 20_000)[retries - 1])
             }
         })
 
