@@ -433,7 +433,7 @@ object Nas {
         // On Wi-Fi: straight over the Wi-Fi first (gets around a VPN), then the normal route, then the away address.
         // On mobile data: the away address first, as the home address can't work there.
         val hasRelay = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("relay", "").orEmpty().isNotEmpty()
-        if (wifi == null && hasRelay) {
+        if (wifi == null && hasRelay && !isTailscale(r)) {
             // On mobile data the relay is the way in (no ports are open at home): try it first.
             progress("TRYING THE QNAP RELAY")
             loginViaRelay(ctx, name, h, r, ssl, user, password, code, pin)?.let { return it }
@@ -619,7 +619,14 @@ object Nas {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val defaults = if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
         // On Wi-Fi: home first. On mobile data: the relay first (no ports are open at home), never the home address.
-        val preferred = if (wifiNow) listOf("lan", "relay", "remote") else listOf("relay", "remote")
+        // A Tailscale away address (100.x) is a direct private link: better than the relay whenever it's set.
+        val tailscale = isTailscale(s.remote)
+        val preferred = when {
+            wifiNow && tailscale -> listOf("lan", "remote", "relay")
+            wifiNow -> listOf("lan", "relay", "remote")
+            tailscale -> listOf("remote", "relay")
+            else -> listOf("relay", "remote")
+        }
         val order = preferred.filter {
             it != s.route && (it == "lan" || (it == "remote" && s.remote.isNotEmpty()) || (it == "relay" && s.relay.isNotEmpty()))
         }
@@ -649,6 +656,13 @@ object Nas {
         throw IOException("Can't reach the NAS at home" +
             (if (s.remote.isNotEmpty()) ", away" else "") +
             (if (s.relay.isNotEmpty()) " or through the QNAP relay" else ". Set up away access in Library › NAS folder"))
+    }
+
+    /** A Tailscale address (100.64.0.0/10) or MagicDNS name: a private link straight to the NAS. */
+    fun isTailscale(host: String): Boolean {
+        if (host.endsWith(".ts.net")) return true
+        val p = host.split('.').mapNotNull { it.toIntOrNull() }
+        return p.size == 4 && p[0] == 100 && p[1] in 64..127
     }
 
     private fun onWifi(ctx: Context): Boolean = runCatching {

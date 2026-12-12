@@ -44,7 +44,7 @@ fun NasLoginScreen(vm: PlayerViewModel) {
             T("Use the same details as Qfile Pro.", 13.sp, Pal.Muted, maxLines = 2)
             Field("Connection name", vm.nasName, { vm.nasName = it })
             Field("Home address (LAN IP)", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
-            Field("Away address (myQNAPcloud DDNS, optional)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
+            Field("Away address (Tailscale 100.x or myQNAPcloud, optional)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
             T("Qfile shows both under Connection Information: LAN IP, and DDNS (yourname.myqnapcloud.com). ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
             Field("User name", vm.nasUser, { vm.nasUser = it })
             Field("NAS password", vm.nasPassword, { vm.nasPassword = it }, KeyboardType.Password, password = true)
