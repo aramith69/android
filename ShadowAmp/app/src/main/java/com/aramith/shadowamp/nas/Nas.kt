@@ -452,16 +452,20 @@ object Nas {
 
     /** A valid session id, signing in again with the saved token when needed. */
     @Synchronized
+    @Synchronized
     fun ensureSid(ctx: Context): String {
+        // One refused sign-in is enough: trying again (from several songs at once) would look like
+        // someone guessing passwords, and NetWatch would block this phone. Wait for a fresh sign-in.
+        if (needsSignIn) throw IOException("The NAS sign-in has expired. Sign in again in Library › NAS folder.")
         if (routeCheck) {
             routeCheck = false
             ensureRoute(ctx)
         }
         val now = System.currentTimeMillis()
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val hasToken = prefs.contains("token")
-        // Without a token (2-step verification), keep using the session until the NAS says it has ended.
-        sid?.let { if (!hasToken || now - sidAt < 10 * 60_000) return it }
+        // Keep using the session until the NAS says it has ended: fewer sign-ins, so NetWatch
+        // isn't sent a login alert every few minutes while you're away from home.
+        sid?.let { return it }
         if (sid == null && !triedStoredSid) {
             triedStoredSid = true
             prefs.getString("sid", null)?.let { decrypt(it) }?.let {
@@ -719,7 +723,7 @@ object Nas {
     fun isSongContentType(type: String?): Boolean {
         val t = type?.lowercase() ?: return true
         val bad = t.startsWith("text/") || t.contains("json") || t.contains("html")
-        if (bad) recheckRoute()
+        if (bad) invalidate() // an ended session or an expired relay: sign in again / find the route
         return !bad
     }
 
