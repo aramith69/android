@@ -169,6 +169,7 @@ object Nas {
         sidAt = System.currentTimeMillis()
         cachedClient = null
         needsSignIn = false
+        routeCheck = false // the route just used to sign in works
         return LoginResult.Ok
     }
 
@@ -493,6 +494,7 @@ object Nas {
                 sidAt = System.currentTimeMillis()
                 cachedClient = null
                 needsSignIn = false
+                routeCheck = false // the route just used to sign in works
                 return LoginResult.Ok
             } catch (e: SSLException) {
                 var detail = e.message ?: e.javaClass.simpleName
@@ -583,7 +585,10 @@ object Nas {
     private fun reachable(ctx: Context): Boolean = try {
         val s = settings(ctx)!!
         val url = base(s).addPathSegments("cgi-bin/authLogin.cgi").build()
-        val c = client(ctx).newBuilder().callTimeout(9, TimeUnit.SECONDS).connectTimeout(5, TimeUnit.SECONDS).build()
+        // The relay goes through QNAP's servers and can take a while to answer.
+        val relay = s.onRelay
+        val c = client(ctx).newBuilder().callTimeout(if (relay) 25L else 9L, TimeUnit.SECONDS)
+            .connectTimeout(if (relay) 12L else 5L, TimeUnit.SECONDS).build()
         c.newCall(Request.Builder().url(url).build()).execute().use { (it.body?.string() ?: "").contains("authPassed") }
     } catch (e: Exception) {
         false
