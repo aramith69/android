@@ -452,7 +452,6 @@ object Nas {
 
     /** A valid session id, signing in again with the saved token when needed. */
     @Synchronized
-    @Synchronized
     fun ensureSid(ctx: Context): String {
         // One refused sign-in is enough: trying again (from several songs at once) would look like
         // someone guessing passwords, and NetWatch would block this phone. Wait for a fresh sign-in.
