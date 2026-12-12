@@ -56,9 +56,10 @@ object NasCache {
     /** Recently played NAS music is kept (1 GB on the phone, 4 GB on the watch), so replays don't use data. */
     @Synchronized
     fun get(ctx: Context): SimpleCache = cache ?: SimpleCache(
-        File(ctx.cacheDir, "nas-audio-2").also {
-            // Songs cached by older versions may be damaged: remove that cache.
+        File(ctx.cacheDir, "nas-audio-3").also {
+            // Older versions could cache a web page from an expired relay in place of a song: remove those caches.
             File(ctx.cacheDir, "nas-audio").deleteRecursively()
+            File(ctx.cacheDir, "nas-audio-2").deleteRecursively()
         },
         LeastRecentlyUsedCacheEvictor((if (BuildConfig.IS_WATCH) 4L else 1L) * 1024L * 1024L * 1024L),
         StandaloneDatabaseProvider(ctx.applicationContext)
@@ -67,14 +68,14 @@ object NasCache {
     /** A cache-filling reader, for saving songs for offline play. */
     fun writer(ctx: Context): CacheDataSource {
         val app = ctx.applicationContext
-        val http = OkHttpDataSource.Factory(Nas.callFactory(app))
+        val http = OkHttpDataSource.Factory(Nas.callFactory(app)).setContentTypePredicate(Nas::isSongContentType)
         val resolving = ResolvingDataSource.Factory(http) { spec -> Nas.resolve(app, spec) }
         return CacheDataSource.Factory().setCache(get(app)).setUpstreamDataSourceFactory(resolving).createDataSource()
     }
 
     fun factory(ctx: Context): DataSource.Factory {
         val app = ctx.applicationContext
-        val http = OkHttpDataSource.Factory(Nas.callFactory(app))
+        val http = OkHttpDataSource.Factory(Nas.callFactory(app)).setContentTypePredicate(Nas::isSongContentType)
         val resolving = ResolvingDataSource.Factory(http) { spec -> Nas.resolve(app, spec) }
         val nasFactory = CacheDataSource.Factory()
             .setCache(get(app))

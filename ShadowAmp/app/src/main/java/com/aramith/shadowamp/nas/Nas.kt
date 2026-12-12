@@ -712,6 +712,17 @@ object Nas {
      * Turns a qnap:// address into a File Station download. Seeking uses a normal Range request;
      * if the NAS ignores it and sends the whole file, the player skips ahead itself.
      */
+    /**
+     * A web page or a JSON message is never a song: it is an expired relay or a NAS error.
+     * Refusing it keeps it out of the cache, and the next try finds the route again.
+     */
+    fun isSongContentType(type: String?): Boolean {
+        val t = type?.lowercase() ?: return true
+        val bad = t.startsWith("text/") || t.contains("json") || t.contains("html")
+        if (bad) recheckRoute()
+        return !bad
+    }
+
     fun resolve(ctx: Context, spec: DataSpec): DataSpec {
         val path = spec.uri.path ?: throw IOException("Bad NAS address")
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
@@ -737,6 +748,7 @@ object Nas {
         val url = resolve(ctx, DataSpec(Uri.parse(trackUri(path)))).uri.toString()
         client(ctx).newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("NAS answered ${r.code}")
+            if (!isSongContentType(r.header("Content-Type"))) throw IOException("The NAS connection dropped")
             val input = r.body?.byteStream() ?: return null
             val out = java.io.ByteArrayOutputStream()
             val tmp = ByteArray(16384)
