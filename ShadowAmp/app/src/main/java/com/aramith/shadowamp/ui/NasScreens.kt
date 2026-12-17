@@ -90,7 +90,7 @@ fun NasBrowseScreen(vm: PlayerViewModel) {
                 T(vm.nasLabel.uppercase(), 16.sp, Pal.Muted, lcd = true)
                 T(vm.nasPath ?: "SHARED FOLDERS", 20.sp, Pal.Cyan, lcd = true, maxLines = 2)
             }
-            vm.nasError?.let { T(it, 13.sp, Pal.Magenta, maxLines = 4) }
+            vm.nasError?.let { T(it, 13.sp, Pal.Magenta, maxLines = 14) }
             LcdBox(Modifier.weight(1f).fillMaxWidth(), padding = 4.dp) {
                 LazyColumn {
                     if (vm.nasPath != null) {

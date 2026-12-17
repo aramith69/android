@@ -601,8 +601,13 @@ object Nas {
             val c = client(ctx).newBuilder().callTimeout(if (relay) 25L else 9L, TimeUnit.SECONDS)
                 .connectTimeout(if (relay) 12L else 5L, TimeUnit.SECONDS).build()
             val ok = c.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                val good = (r.body?.string() ?: "").contains("authPassed")
-                if (!good) routeNotes.add("$label: answered, but not as the NAS (HTTP ${r.code})")
+                val body = r.body?.string() ?: ""
+                // QTS answers authLogin.cgi with its QDocRoot XML (authPassed etc.).
+                val good = body.contains("authPassed") || body.contains("QDocRoot")
+                if (!good) {
+                    val peek = body.replace(Regex("\\s+"), " ").trim().take(90)
+                    routeNotes.add("$label: answered, but not as the NAS (HTTP ${r.code}) «$peek»")
+                }
                 good
             }
             ok
