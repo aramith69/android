@@ -584,21 +584,46 @@ object Nas {
     }
 
     /** Does the NAS answer on this route? (Just the sign-in page, no password sent.) */
-    private fun reachable(ctx: Context): Boolean = try {
-        val s = settings(ctx)!!
-        val url = base(s).addPathSegments("cgi-bin/authLogin.cgi").build()
-        // The relay goes through QNAP's servers and can take a while to answer.
-        val relay = s.onRelay
-        val c = client(ctx).newBuilder().callTimeout(if (relay) 25L else 9L, TimeUnit.SECONDS)
-            .connectTimeout(if (relay) 12L else 5L, TimeUnit.SECONDS).build()
-        c.newCall(Request.Builder().url(url).build()).execute().use { (it.body?.string() ?: "").contains("authPassed") }
-    } catch (e: Exception) {
-        false
+    /** What the last failed connection check ran into, for the error message. */
+    private val routeNotes = java.util.Collections.synchronizedList(ArrayList<String>())
+
+    private fun reachable(ctx: Context): Boolean {
+        val s = settings(ctx) ?: return false
+        val label = when {
+            s.onRelay -> "QNAP relay"
+            s.route == "remote" -> (if (isTailscale(s.remote)) "Tailscale " else "away ") + s.activeHost + ":" + s.remotePort
+            else -> "home " + s.activeHost + ":" + s.port
+        }
+        return try {
+            val url = base(s).addPathSegments("cgi-bin/authLogin.cgi").build()
+            // The relay goes through QNAP's servers and can take a while to answer.
+            val relay = s.onRelay
+            val c = client(ctx).newBuilder().callTimeout(if (relay) 25L else 9L, TimeUnit.SECONDS)
+                .connectTimeout(if (relay) 12L else 5L, TimeUnit.SECONDS).build()
+            val ok = c.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                val good = (r.body?.string() ?: "").contains("authPassed")
+                if (!good) routeNotes.add("$label: answered, but not as the NAS (HTTP ${r.code})")
+                good
+            }
+            ok
+        } catch (e: Exception) {
+            val why = when (e) {
+                is java.net.SocketTimeoutException, is java.io.InterruptedIOException -> "no answer (timed out)"
+                is java.net.ConnectException -> "refused"
+                is java.net.UnknownHostException -> "address not found"
+                is javax.net.ssl.SSLException -> "secure connection failed"
+                is java.net.SocketException -> "blocked (${e.message?.take(40)})"
+                else -> e.message?.take(60) ?: e.javaClass.simpleName
+            }
+            routeNotes.add("$label: $why")
+            false
+        }
     }
 
     /** Moved between home Wi-Fi and mobile data: use home, away or the QNAP relay, whichever answers. */
     private fun ensureRoute(ctx: Context) {
         val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        routeNotes.clear()
         // Stick with the connection that works: a slow answer or a one-off drop isn't a reason to switch.
         // Only look elsewhere if it fails twice in a row, or if the phone moved between Wi-Fi and mobile data.
         val wifiNow = onWifi(ctx)
@@ -650,12 +675,13 @@ object Nas {
         if (RelayRefresher.needsAccountSignIn) {
             throw IOException("The QNAP relay needs your QNAP account again: Library › NAS FOLDER › REDO (with Wi-Fi off)")
         }
-        if (onWifi(ctx) && s.relay.isNotEmpty()) {
-            throw IOException("Can't reach the NAS on this Wi-Fi. If NordVPN is on, add ShadowAmp to its split tunneling (or turn it off at home)")
+        val tried = routeNotes.toList().distinct().take(8)
+        val hint = when {
+            !isTailscale(s.remote) -> "\nFor a steady link away from home, put the NAS's Tailscale 100.x address in Away address."
+            else -> "\nCheck the Tailscale app says Connected on this phone."
         }
-        throw IOException("Can't reach the NAS at home" +
-            (if (s.remote.isNotEmpty()) ", away" else "") +
-            (if (s.relay.isNotEmpty()) " or through the QNAP relay" else ". Set up away access in Library › NAS folder"))
+        throw IOException("Can't reach the NAS (" + (if (onWifi(ctx)) "on Wi-Fi" else "on mobile data") + "):\n" +
+            tried.joinToString("\n") + hint)
     }
 
     /** A Tailscale address (100.64.0.0/10) or MagicDNS name: a private link straight to the NAS. */
