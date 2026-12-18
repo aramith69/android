@@ -233,7 +233,7 @@ object WidgetUpdater {
             v.setViewVisibility(R.id.w_up_empty, if (n.upNext.isEmpty()) View.VISIBLE else View.GONE)
             val label = runCatching { Nas.activeLabel(ctx) }.getOrDefault("").ifBlank { "THIS PHONE" }
             v.setTextViewText(R.id.w_status, label.uppercase())
-            v.setTextViewText(R.id.w_build, "BUILD " + (BuildConfig.VERSION_CODE - 100))
+            v.setTextViewText(R.id.w_build, "V" + BuildConfig.VERSION_NAME)
         }
 
         // Tapping the song opens the app.

@@ -15,7 +15,7 @@ android {
         // Every GitHub build gets its own, higher version number, so the phone always installs it as an update.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 3
         versionCode = 100 + build
-        versionName = "1.3 (build $build)"
+        versionName = "1.0"
     }
 
     // Phone and watch share the app ID and key, so the phone can send settings to the watch.

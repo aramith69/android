@@ -97,7 +97,7 @@
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:gravity="center_vertical" android:orientation="horizontal">
   <ImageView android:layout_width="7dp" android:layout_height="7dp" android:importantForAccessibility="no" android:src="@drawable/w_led_on"/>
   <TextView android:id="@+id/w_status" android:layout_width="0dp" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="MY NAS" android:layout_marginStart="5dp" android:layout_weight="1"/>
-  <TextView android:id="@+id/w_build" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="BUILD" />
+  <TextView android:id="@+id/w_build" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="V1.0" />
 </LinearLayout>
 </LinearLayout>
 </FrameLayout>
