@@ -79,8 +79,13 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Pal.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         // A big screen held wide (a tablet like the Galaxy Tab in landscape): the player stays on the left,
         // and the playlist, EQ and library share the right side.
-        if (maxWidth >= 900.dp) {
-            TabletLayout(vm, tab) { tab = it }
+        val wide = maxWidth > maxHeight
+        if (wide && maxWidth >= 900.dp) {
+            // Tablet held sideways: player on the left, the rest on the right.
+            TabletLayout(vm, tab, sideBySide = true) { tab = it }
+        } else if (!wide && maxWidth >= 600.dp) {
+            // Tablet held upright: player on top, the rest underneath.
+            TabletLayout(vm, tab, sideBySide = false) { tab = it }
         } else {
     // On a tablet held upright, keep the phone layout to a comfortable width in the middle.
     Column(Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)) {
@@ -105,15 +110,30 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
 }
 
 @Composable
-private fun TabletLayout(vm: PlayerViewModel, tab: Int, setTab: (Int) -> Unit) {
-    // The right side shows the playlist unless another tab was picked.
+private fun TabletLayout(vm: PlayerViewModel, tab: Int, sideBySide: Boolean, setTab: (Int) -> Unit) {
+    // The second pane shows the playlist unless another tab was picked.
     val right = if (tab == 0) 1 else tab
-    Row(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxHeight().weight(0.44f)) {
-            PlayerScreen(vm) { if (it != 0) { vm.nasScreen = null; setTab(it) } }
+    val player: @Composable () -> Unit = { PlayerScreen(vm) { if (it != 0) { vm.nasScreen = null; setTab(it) } } }
+    val rest: @Composable () -> Unit = { TabletRest(vm, right, setTab) }
+    if (sideBySide) {
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxHeight().weight(0.44f)) { player() }
+            Box(Modifier.fillMaxHeight().width(1.dp).background(Pal.Panel))
+            Box(Modifier.fillMaxHeight().weight(0.56f)) { rest() }
         }
-        Box(Modifier.fillMaxHeight().width(1.dp).background(Pal.Panel))
-        Column(Modifier.fillMaxHeight().weight(0.56f)) {
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().weight(0.48f)) { player() }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Pal.Panel))
+            Box(Modifier.fillMaxWidth().weight(0.52f)) { rest() }
+        }
+    }
+}
+
+@Composable
+private fun TabletRest(vm: PlayerViewModel, right: Int, setTab: (Int) -> Unit) {
+    run {
+        Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val go: (Int) -> Unit = { if (it != 0) setTab(it) }
                 when {
