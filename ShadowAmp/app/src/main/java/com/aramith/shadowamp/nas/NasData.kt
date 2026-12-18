@@ -91,7 +91,7 @@ object NasCache {
     @Synchronized
     fun get(ctx: Context): SimpleCache = cache ?: SimpleCache(
         File(ctx.cacheDir, "nas-audio-3").also {
-            // Older versions could cache a web page from an expired relay in place of a song: remove those caches.
+            // Older versions could cache a web page in place of a song: remove those caches.
             File(ctx.cacheDir, "nas-audio").deleteRecursively()
             File(ctx.cacheDir, "nas-audio-2").deleteRecursively()
         },

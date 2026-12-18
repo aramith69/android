@@ -109,7 +109,7 @@ class PlaybackService : MediaSessionService() {
                 if (state == Player.STATE_READY) retries = 0
             }
 
-            // A NAS song stops when the relay expires, the session ends or the phone changes network.
+            // A NAS song stops when the session ends or the phone changes network.
             // Find the connection again and carry on from the same spot: up to 4 tries, a little apart.
             override fun onPlayerError(error: PlaybackException) {
                 val p = session?.player ?: return

@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.aramith.shadowamp"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.aramith.shadowamp"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Every GitHub build gets its own, higher version number, so the phone always installs it as an update.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 3
         versionCode = 100 + build

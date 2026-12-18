@@ -24,7 +24,7 @@ import kotlin.math.min
  * The watch running off the phone app, over the Wear OS link:
  * - "Phone remote": the watch shows and controls what the phone is playing.
  * - "Play on watch": the watch plays, and the phone fetches each song from the NAS for it
- *   (so the watch gets in wherever the phone can: home, Tailscale or the relay).
+ *   (so the watch gets in wherever the phone can: at home or through the away address).
  */
 object WatchLink {
     const val CMD = "/shadowamp/remote/cmd"

@@ -44,7 +44,6 @@ import com.aramith.shadowamp.ui.Ico
 import com.aramith.shadowamp.ui.Icons
 import com.aramith.shadowamp.ui.NasBrowseScreen
 import com.aramith.shadowamp.ui.NasLoginScreen
-import com.aramith.shadowamp.ui.NasRelayScreen
 import com.aramith.shadowamp.ui.Pal
 import com.aramith.shadowamp.ui.PlayerScreen
 import com.aramith.shadowamp.ui.PlaylistScreen
@@ -73,8 +72,7 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(enabled = tab != 0 && vm.nasScreen == null) { tab = 0 }
     BackHandler(enabled = vm.nasScreen == "browse" && vm.nasPath != null) { vm.nasUp() }
-    BackHandler(enabled = vm.nasScreen == "relay") { vm.nasScreen = "browse" }
-    BackHandler(enabled = vm.nasScreen != null && vm.nasScreen != "relay" && !(vm.nasScreen == "browse" && vm.nasPath != null)) { vm.nasScreen = null }
+    BackHandler(enabled = vm.nasScreen != null && !(vm.nasScreen == "browse" && vm.nasPath != null)) { vm.nasScreen = null }
     // safeDrawing keeps everything clear of the status bar, camera cut-out and Android's navigation buttons.
     BoxWithConstraints(Modifier.fillMaxSize().background(Pal.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         // A big screen held wide (a tablet like the Galaxy Tab in landscape): the player stays on the left,
@@ -94,7 +92,6 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
             when {
                 vm.nasScreen == "login" -> NasLoginScreen(vm)
                 vm.nasScreen == "browse" -> NasBrowseScreen(vm)
-                vm.nasScreen == "relay" -> NasRelayScreen(vm)
                 else -> when (tab) {
                 0 -> PlayerScreen(vm, go)
                 1 -> PlaylistScreen(vm, go)
@@ -139,7 +136,6 @@ private fun TabletRest(vm: PlayerViewModel, right: Int, setTab: (Int) -> Unit) {
                 when {
                     vm.nasScreen == "login" -> NasLoginScreen(vm)
                     vm.nasScreen == "browse" -> NasBrowseScreen(vm)
-                    vm.nasScreen == "relay" -> NasRelayScreen(vm)
                     else -> when (right) {
                         1 -> PlaylistScreen(vm, go)
                         2 -> EqScreen(vm, go)

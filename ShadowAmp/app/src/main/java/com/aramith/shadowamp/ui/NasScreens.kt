@@ -41,11 +41,11 @@ fun NasLoginScreen(vm: PlayerViewModel) {
     ) {
         ScreenHeader("CONNECT TO NAS") { vm.nasScreen = null }
         Panel("QNAP SIGN-IN", gap = 8.dp) {
-            T("Use the same details as Qfile Pro.", 13.sp, Pal.Muted, maxLines = 2)
+            T("Sign in to your QNAP NAS with your own NAS user account.", 13.sp, Pal.Muted, maxLines = 2)
             Field("Connection name", vm.nasName, { vm.nasName = it })
             Field("Home address (LAN IP)", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
-            Field("Away address (Tailscale 100.x or myQNAPcloud, optional)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
-            T("Qfile shows both under Connection Information: LAN IP, and DDNS (yourname.myqnapcloud.com). ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
+            Field("Away address (optional, e.g. Tailscale or VPN)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
+            T("Home address: your NAS's local IP address. Away address: how you reach it from outside, for example its Tailscale address. ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
             Field("User name", vm.nasUser, { vm.nasUser = it })
             Field("NAS password", vm.nasPassword, { vm.nasPassword = it }, KeyboardType.Password, password = true)
             Field("Port (leave blank to detect)", vm.nasPort, { vm.nasPort = it.filter(Char::isDigit) }, KeyboardType.Number)
@@ -57,7 +57,7 @@ fun NasLoginScreen(vm: PlayerViewModel) {
                 LcdBox(Modifier.fillMaxWidth()) {
                     T("THE NAS USES ITS OWN SECURITY CERTIFICATE", 18.sp, Pal.Magenta, lcd = true, maxLines = 2)
                     T("FINGERPRINT $fp", 16.sp, Pal.Cyan, lcd = true, maxLines = 2)
-                    T("Qfile accepts this too. Only trust it if this is your NAS.", 12.sp, Pal.Muted, maxLines = 3)
+                    T("Many home NAS boxes use their own certificate. Only trust it if this is your NAS.", 12.sp, Pal.Muted, maxLines = 3)
                 }
                 Bevel({ vm.nasTrustCertificate() }, Modifier.fillMaxWidth().height(48.dp)) {
                     T("TRUST THIS NAS AND CONNECT", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
@@ -73,7 +73,7 @@ fun NasLoginScreen(vm: PlayerViewModel) {
         }
         Panel("ON MOBILE DATA", gap = 6.dp) {
             T(
-                "At home ShadowAmp uses the LAN address, going straight over Wi-Fi if a VPN is in the way. Away from home it switches to the DDNS address, like Qfile. " +
+                "At home ShadowAmp uses the home address, going straight over Wi-Fi if a VPN is in the way. Away from home it switches to the away address, if you added one. " +
                     "Songs you've played are kept on the phone (up to 1 GB), so replays don't use data.",
                 13.sp, Pal.Muted, maxLines = 8
             )
@@ -110,16 +110,6 @@ fun NasBrowseScreen(vm: PlayerViewModel) {
                     if (ok) "USE THIS FOLDER" else "OPEN A SHARED FOLDER FIRST",
                     13.sp, if (ok) Pal.Magenta else Pal.Dim, FontWeight.Bold, spacing = 2.sp
                 )
-            }
-            if (vm.nasHasRelay) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    T("AWAY ACCESS: QNAP RELAY ✓", 16.sp, Pal.Cyan, lcd = true, modifier = Modifier.weight(1f))
-                    Bevel({ vm.openRelaySetup() }, Modifier.height(40.dp).weight(0.6f)) { T("REDO", 11.sp, Pal.Text, FontWeight.Bold) }
-                }
-            } else {
-                Bevel({ vm.openRelaySetup() }, Modifier.fillMaxWidth().height(48.dp)) {
-                    T("SET UP AWAY ACCESS (QNAP ACCOUNT)", 12.sp, Pal.Cyan, FontWeight.Bold, spacing = 1.sp)
-                }
             }
             Bevel({ vm.nasSignOut() }, Modifier.fillMaxWidth().height(44.dp)) {
                 T("SIGN OUT OF NAS", 12.sp, Pal.Muted, FontWeight.Bold, spacing = 1.sp)

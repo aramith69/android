@@ -28,7 +28,7 @@ jobs:
       - name: Check the Android SDK
         run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms" | tail -3
       - name: Build
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: gradle assembleRelease bundlePhoneRelease --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: ShadowAmp-apk
@@ -37,6 +37,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/phone/release/app-phone-release.apk ../ShadowAmp.apk
           cp app/build/outputs/apk/watch/release/app-watch-release.apk ../ShadowAmp-Watch.apk
+          cp app/build/outputs/bundle/phoneRelease/app-phone-release.aab ../ShadowAmp-Play.aab
       - name: Publish a release with the APK
         uses: softprops/action-gh-release@v2
         with:
@@ -45,4 +46,5 @@ jobs:
           files: |
             ShadowAmp.apk
             ShadowAmp-Watch.apk
+            ShadowAmp-Play.aab
           make_latest: true
