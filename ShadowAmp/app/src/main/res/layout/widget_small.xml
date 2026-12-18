@@ -1,80 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/w_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/w_bg"
-    android:orientation="vertical"
-    android:gravity="center_vertical"
-    android:padding="10dp">
-    <LinearLayout
-        android:id="@+id/w_info"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_w_logo" />
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-            <TextView
-                android:id="@+id/w_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:maxLines="1"
-                android:textColor="#00E5FF"
-                android:textSize="16sp" />
-            <TextView
-                android:id="@+id/w_artist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:maxLines="1"
-                android:textColor="#4D8E99"
-                android:textSize="12sp" />
-        </LinearLayout>
-        <FrameLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/w_lcd"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp">
-            <Chronometer
-                android:id="@+id/w_time"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:textColor="#00E5FF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-        <FrameLayout
-            android:id="@+id/w_play"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/w_btn"
-            android:contentDescription="Play">
-            <ImageView
-                android:id="@+id/w_play_icon"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:layout_gravity="center"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_w_play" />
-        </FrameLayout>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/w_bg">
+<ImageView android:layout_width="6dp" android:layout_height="6dp" android:layout_margin="7dp" android:layout_gravity="top|start" android:importantForAccessibility="no" android:src="@drawable/w_rivet"/>
+<ImageView android:layout_width="6dp" android:layout_height="6dp" android:layout_margin="7dp" android:layout_gravity="bottom|end" android:importantForAccessibility="no" android:src="@drawable/w_rivet"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="8dp" android:paddingBottom="8dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal">
+  <LinearLayout android:id="@+id/w_info" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/w_lcd" android:paddingStart="7dp" android:paddingEnd="7dp" android:paddingTop="2dp" android:paddingBottom="2dp">
+      <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
+  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#0D2A31" android:textSize="26sp" android:text="88:88" />
+  <Chronometer android:id="@+id/w_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:textColor="#00E5FF" android:textSize="26sp" android:shadowColor="#8800E5FF" android:shadowRadius="8"/>
+</FrameLayout>
     </LinearLayout>
+    <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#00E5FF" android:textSize="15sp" android:text="ShadowAmp" android:layout_marginTop="3dp" android:shadowColor="#8800E5FF" android:shadowRadius="6"/>
+    <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="DJ Edition" />
+  </LinearLayout>
+  <FrameLayout android:id="@+id/w_play" android:layout_width="52dp" android:layout_height="52dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:background="@drawable/w_btn" android:contentDescription="Play">
+  <ImageView android:id="@+id/w_play_icon" android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_w_play"/>
+</FrameLayout>
 </LinearLayout>
+</LinearLayout>
+</FrameLayout>

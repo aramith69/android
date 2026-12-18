@@ -26,7 +26,9 @@ class ShadowWidget : AppWidgetProvider() {
         if (intent.action == WidgetUpdater.ACTION) {
             val c = intent.getStringExtra(WidgetUpdater.EXTRA) ?: return
             // Same commands as the watch remote: they start the player and load the playlist if needed.
-            PhoneRemote.local(ctx, JSONObject().put("c", c).toString())
+            val o = JSONObject().put("c", c)
+            if (intent.hasExtra(WidgetUpdater.EXTRA_INDEX)) o.put("i", intent.getIntExtra(WidgetUpdater.EXTRA_INDEX, -1))
+            PhoneRemote.local(ctx, o.toString())
             return
         }
         super.onReceive(ctx, intent)

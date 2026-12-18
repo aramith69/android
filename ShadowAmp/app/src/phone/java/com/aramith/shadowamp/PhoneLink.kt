@@ -145,7 +145,8 @@ object PhoneRemote {
         val items = saved.map { t ->
             MediaItem.Builder().setMediaId(t.uri).setUri(t.uri)
                 .setMediaMetadata(
-                    MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist.ifBlank { null }).setDisplayTitle(t.display).build()
+                    MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist.ifBlank { null }).setDisplayTitle(t.display)
+                        .setExtras(android.os.Bundle().apply { if (t.durationMs > 0) putLong("dur", t.durationMs) }).build()
                 ).build()
         }
         val idx = prefs.getInt("qIndex", 0).coerceIn(0, items.size - 1)
