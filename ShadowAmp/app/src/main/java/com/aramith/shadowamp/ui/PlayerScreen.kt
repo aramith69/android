@@ -64,7 +64,8 @@ fun PlayerScreen(vm: PlayerViewModel, go: (Int) -> Unit, tablet: Boolean = false
                     T("SHADOW", if (big) 26.sp else 20.sp, Pal.Text, FontWeight.Bold, spacing = if (big) 6.sp else 4.sp)
                     T("AMP", if (big) 26.sp else 20.sp, Pal.Magenta, FontWeight.Bold, spacing = if (big) 6.sp else 4.sp)
                 }
-                T(if (vm.nasSignedIn) "DJ EDITION · " + vm.nasLabel.uppercase() else "DJ EDITION", if (big) 11.sp else 10.sp, Pal.Dim, spacing = 3.sp)
+                val build = "BUILD " + (com.aramith.shadowamp.BuildConfig.VERSION_CODE - 100)
+                T(if (vm.nasSignedIn) "DJ EDITION · $build · " + vm.nasLabel.uppercase() else "DJ EDITION · $build", if (big) 11.sp else 10.sp, Pal.Dim, spacing = 3.sp)
             }
             Bevel({ go(3) }, Modifier.size(44.dp), desc = "Music folders") { Ico(Icons.Folder, Pal.Magenta, 22.dp) }
         }

@@ -12,8 +12,10 @@ android {
         applicationId = "com.aramith.shadowamp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        // Every GitHub build gets its own, higher version number, so the phone always installs it as an update.
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 3
+        versionCode = 100 + build
+        versionName = "1.3 (build $build)"
     }
 
     // Phone and watch share the app ID and key, so the phone can send settings to the watch.
