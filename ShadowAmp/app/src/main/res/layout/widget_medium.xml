@@ -27,7 +27,7 @@
         <Chronometer android:id="@+id/w_left" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:includeFontPadding="false" android:fontFamily="monospace" android:textColor="#4D8E99" android:textSize="12sp"/>
       </LinearLayout>
       <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#00E5FF" android:textSize="15sp" android:text="ShadowAmp" android:shadowColor="#8800E5FF" android:shadowRadius="6"/>
-      <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="DJ Edition" />
+      <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="ShadowAmp" />
     </LinearLayout>
     <FrameLayout android:layout_width="42dp" android:layout_height="42dp" android:layout_marginStart="8dp">
   <ImageView android:id="@+id/w_viz" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" android:src="@drawable/w_viz8_still"/>

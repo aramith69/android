@@ -12,7 +12,7 @@
 </FrameLayout>
     </LinearLayout>
     <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#00E5FF" android:textSize="15sp" android:text="ShadowAmp" android:layout_marginTop="3dp" android:shadowColor="#8800E5FF" android:shadowRadius="6"/>
-    <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="DJ Edition" />
+    <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="12sp" android:text="ShadowAmp" />
   </LinearLayout>
   <FrameLayout android:id="@+id/w_play" android:layout_width="52dp" android:layout_height="52dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:background="@drawable/w_btn" android:contentDescription="Play">
   <ImageView android:id="@+id/w_play_icon" android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_w_play"/>

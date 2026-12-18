@@ -27,7 +27,7 @@
         <Chronometer android:id="@+id/w_left" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:includeFontPadding="false" android:fontFamily="monospace" android:textColor="#4D8E99" android:textSize="15sp"/>
       </LinearLayout>
       <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#00E5FF" android:textSize="17sp" android:text="ShadowAmp" android:shadowColor="#8800E5FF" android:shadowRadius="6"/>
-      <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="14sp" android:text="DJ Edition" />
+      <TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#4D8E99" android:textSize="14sp" android:text="ShadowAmp" />
     </LinearLayout>
     
   </LinearLayout>
