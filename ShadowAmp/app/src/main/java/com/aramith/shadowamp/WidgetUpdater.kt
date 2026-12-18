@@ -5,11 +5,6 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
 import android.os.Build
 import android.os.SystemClock
 import android.util.SizeF
@@ -21,7 +16,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import com.aramith.shadowamp.audio.AudioFx
 import com.aramith.shadowamp.nas.Nas
-import kotlin.math.max
 
 /**
  * The ShadowAmp home screen widget (phone and tablet). The playback service calls [update]
@@ -134,17 +128,14 @@ object WidgetUpdater {
         val mgr = AppWidgetManager.getInstance(ctx) ?: return
         val ids = runCatching { mgr.getAppWidgetIds(ComponentName(ctx.packageName, PROVIDER)) }.getOrNull() ?: return
         if (ids.isEmpty()) return
-        // The visualiser pictures, drawn once for all widgets.
-        val vizSmall = viz(ctx, 8, 42, 42, now.playing, smallLevels)
-        val vizLarge = viz(ctx, 24, 260, 40, now.playing, largeLevels)
         for (id in ids) {
             val views = if (Build.VERSION.SDK_INT >= 31) {
                 // The home screen picks the layout that fits the size the widget is set to.
                 RemoteViews(
                     mapOf(
-                        SizeF(100f, 40f) to build(ctx, R.layout.widget_small, now, null),
-                        SizeF(250f, 100f) to build(ctx, R.layout.widget_medium, now, vizSmall),
-                        SizeF(250f, 320f) to build(ctx, R.layout.widget_large, now, vizLarge)
+                        SizeF(100f, 40f) to build(ctx, R.layout.widget_small, now),
+                        SizeF(250f, 100f) to build(ctx, R.layout.widget_medium, now),
+                        SizeF(250f, 320f) to build(ctx, R.layout.widget_large, now)
                     )
                 )
             } else {
@@ -152,51 +143,18 @@ object WidgetUpdater {
                 val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
                 val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
                 when {
-                    w < 200 -> build(ctx, R.layout.widget_small, now, null)
-                    h >= 320 -> build(ctx, R.layout.widget_large, now, vizLarge)
-                    else -> build(ctx, R.layout.widget_medium, now, vizSmall)
+                    w < 200 -> build(ctx, R.layout.widget_small, now)
+                    h >= 320 -> build(ctx, R.layout.widget_large, now)
+                    else -> build(ctx, R.layout.widget_medium, now)
                 }
             }
             runCatching { mgr.updateAppWidget(id, views) }
         }
     }
 
-    private val smallLevels = FloatArray(8)
-    private val largeLevels = FloatArray(24)
-
-    /** A still picture of the visualiser: segmented bars, cyan to magenta. */
-    private fun viz(ctx: Context, bars: Int, wDp: Int, hDp: Int, playing: Boolean, levels: FloatArray): Bitmap {
-        val d = ctx.resources.displayMetrics.density.coerceAtMost(2f)
-        val w = (wDp * d).toInt().coerceAtLeast(1)
-        val h = (hDp * d).toInt().coerceAtLeast(1)
-        if (playing) AudioFx.spectrum(levels, true) else levels.fill(0f)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.shader = LinearGradient(
-            0f, h.toFloat(), 0f, 0f,
-            intArrayOf(0xFF00E5FF.toInt(), 0xFF6A7BFF.toInt(), 0xFFFF2BD6.toInt()), null, Shader.TileMode.CLAMP
-        )
-        val gap = max(1f, 2f * d)
-        val bw = (w - gap * (bars - 1)) / bars
-        val seg = 3f * d
-        val segGap = 1f * d
-        for (i in 0 until bars) {
-            val x = i * (bw + gap)
-            val bh = max(2f * d, levels[i] * h)
-            var y = h.toFloat()
-            while (y > h - bh) {
-                val top = max(h - bh, y - seg)
-                c.drawRect(x, top, x + bw, y, paint)
-                y -= seg + segGap
-            }
-        }
-        return bmp
-    }
-
     private fun fmt(ms: Long): String = Library.formatTime(ms)
 
-    private fun build(ctx: Context, layout: Int, n: Now, viz: Bitmap?): RemoteViews {
+    private fun build(ctx: Context, layout: Int, n: Now): RemoteViews {
         val v = RemoteViews(ctx.packageName, layout)
         val hasSong = n.title.isNotBlank()
         v.setTextViewText(R.id.w_title, if (hasSong) n.title else "ShadowAmp")
@@ -220,7 +178,11 @@ object WidgetUpdater {
             } else {
                 v.setViewVisibility(R.id.w_left, View.GONE)
             }
-            if (viz != null) v.setImageViewBitmap(R.id.w_viz, viz)
+            // The record spins and the bars dance while playing: animations the home screen runs itself.
+            v.setViewVisibility(R.id.w_rec_spin, if (n.playing) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.w_rec, if (n.playing) View.GONE else View.VISIBLE)
+            v.setViewVisibility(R.id.w_viz_anim, if (n.playing) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.w_viz, if (n.playing) View.GONE else View.VISIBLE)
             v.setProgressBar(R.id.w_progress, 1000, if (n.durMs > 0) (n.posMs * 1000 / n.durMs).toInt().coerceIn(0, 1000) else 0, false)
             v.setTextViewText(R.id.w_total, if (n.durMs > 0) fmt(n.durMs) else "--:--")
             v.setOnClickPendingIntent(R.id.w_prev, cmd(ctx, "prev", 2))

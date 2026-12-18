@@ -13,7 +13,10 @@
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:background="@drawable/w_lcd" android:orientation="vertical" android:padding="7dp">
   <LinearLayout android:id="@+id/w_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-    <ImageView android:layout_width="60dp" android:layout_height="60dp" android:importantForAccessibility="no" android:src="@drawable/w_record"/>
+    <FrameLayout android:layout_width="60dp" android:layout_height="60dp">
+      <ImageView android:id="@+id/w_rec" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:src="@drawable/w_record"/>
+      <ProgressBar android:id="@+id/w_rec_spin" android:layout_width="match_parent" android:layout_height="match_parent" android:indeterminate="true" android:indeterminateOnly="true" android:indeterminateDrawable="@drawable/w_record_spin" android:indeterminateDuration="2200" android:minWidth="0dp" android:maxWidth="2000dp" android:minHeight="0dp" android:maxHeight="2000dp" android:importantForAccessibility="no" android:visibility="gone"/>
+    </FrameLayout>
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
       <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="bottom" android:orientation="horizontal">
         <TextView android:id="@+id/w_state" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#00E5FF" android:textSize="14sp" android:text="II" android:layout_marginEnd="5dp"/>
@@ -34,7 +37,10 @@
   <TextView android:id="@+id/w_stereo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#FF2BD6" android:textSize="13sp" android:text="STEREO" android:layout_marginStart="5dp" android:background="@drawable/w_badge_pink" android:paddingStart="4dp" android:paddingEnd="4dp"/>
   <TextView android:id="@+id/w_eq" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:fontFamily="monospace" android:maxLines="1" android:ellipsize="end" android:textColor="#B06BFF" android:textSize="13sp" android:text="EQ ON" android:layout_marginStart="5dp" android:background="@drawable/w_badge_violet" android:paddingStart="4dp" android:paddingEnd="4dp"/>
 </LinearLayout>
-  <ImageView android:id="@+id/w_viz" android:layout_width="match_parent" android:layout_height="40dp" android:scaleType="fitXY" android:importantForAccessibility="no" android:layout_marginTop="6dp"/>
+  <FrameLayout android:layout_width="match_parent" android:layout_height="40dp" android:layout_marginTop="6dp">
+  <ImageView android:id="@+id/w_viz" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" android:src="@drawable/w_viz24_still"/>
+  <ProgressBar android:id="@+id/w_viz_anim" android:layout_width="match_parent" android:layout_height="match_parent" android:indeterminate="true" android:indeterminateOnly="true" android:indeterminateDrawable="@drawable/w_viz24_anim" android:minWidth="0dp" android:maxWidth="2000dp" android:minHeight="0dp" android:maxHeight="2000dp" android:importantForAccessibility="no" android:visibility="gone"/>
+</FrameLayout>
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:gravity="center_vertical" android:orientation="horizontal">
   <Chronometer android:id="@+id/w_elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:includeFontPadding="false" android:fontFamily="monospace" android:textColor="#4D8E99" android:textSize="12sp"/>
