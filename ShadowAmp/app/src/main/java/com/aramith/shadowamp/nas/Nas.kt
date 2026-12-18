@@ -111,6 +111,26 @@ object Nas {
         return settings(ctx) != null && (p.contains("token") || p.contains("pw"))
     }
 
+    fun signOut(ctx: Context) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().remove("token").remove("pw").remove("sid").apply()
+        invalidate()
+    }
+
+    fun invalidate() {
+        if (sid != null) lastSid = sid
+        sid = null
+        sidAt = 0L
+        routeCheck = true
+    }
+
+    /** Re-check which route works, keeping the session (e.g. after a network error). */
+    fun recheckRoute() {
+        routeCheck = true
+    }
+
+    // ---------- Phone → watch ----------
+
     /** The sign-in for the watch, readable (it is sent over the encrypted Wear OS link). */
     fun exportForWatch(ctx: Context): JSONObject {
         val o = JSONObject()
