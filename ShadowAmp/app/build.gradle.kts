@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.aramith.shadowamp"
+    namespace = "app.shadowamp"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aramith.shadowamp"
+        applicationId = "app.shadowamp"
         minSdk = 26
         targetSdk = 36
         // Every GitHub build gets its own, higher version number, so the phone always installs it as an update.
