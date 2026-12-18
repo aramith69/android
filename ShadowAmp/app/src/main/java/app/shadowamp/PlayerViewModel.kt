@@ -78,6 +78,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var includeSubfolders by mutableStateOf(prefs.getBoolean("subfolders", true)); private set
     var skipShort by mutableStateOf(prefs.getBoolean("skipShort", true)); private set
     var scanMessage by mutableStateOf<String?>(null); private set
+    /** A folder was added while a scan was running: scan again when it finishes. */
+    private var pendingRescan = false
     var scanText by mutableStateOf(""); private set
     var playError by mutableStateOf<String?>(null); private set
 
@@ -407,7 +409,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             scanDone = scanTotal
             scanning = false
             applyLibrary()
-            readSongDetails(auto = true)
+            if (pendingRescan) {
+                pendingRescan = false
+                rescan()
+            } else readSongDetails(auto = true)
         }
     }
 
@@ -697,14 +702,24 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun nasUseFolder() {
-        val p = nasPath ?: return
+        val p = nasPath ?: run {
+            // At the top there's no folder picked yet: say so instead of doing nothing.
+            nasError = "Tap a shared folder to open it, then tap USE THIS FOLDER."
+            return
+        }
         val uri = Nas.folderUri(p)
         nasScreen = null
-        if (folders.any { it.uri == uri }) return
-        val (name, path) = Library.describe(Uri.parse(uri))
-        folders.add(MusicFolder(uri, name, path, true, 0))
-        saveFolders()
-        rescan()
+        val i = folders.indexOfFirst { it.uri == uri }
+        if (i >= 0) {
+            // Already in the list (for example from before): switch it on and look for songs again.
+            if (!folders[i].enabled) folders[i] = folders[i].copy(enabled = true)
+            saveFolders()
+        } else {
+            val (name, path) = Library.describe(Uri.parse(uri))
+            folders.add(MusicFolder(uri, name, path, true, 0))
+            saveFolders()
+        }
+        if (scanning) pendingRescan = true else rescan()
     }
 
     fun nasSignOut() {
