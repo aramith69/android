@@ -27,6 +27,16 @@ class ServerTest {
         assertEquals(Triple("fd00::5", 445, ""), Nas.splitAddress("[fd00::5]:445"))
     }
 
+    @Test fun picksWhatToTry() {
+        assertEquals(listOf(Nas.KIND_SMB, Nas.KIND_QNAP, Nas.KIND_WEBDAV), Nas.autoOrder("192.168.1.20"))
+        assertEquals(listOf(Nas.KIND_SMB, Nas.KIND_QNAP, Nas.KIND_WEBDAV), Nas.autoOrder("nas.local:8080"))
+        assertEquals(listOf(Nas.KIND_SMB), Nas.autoOrder("\\\\PC\\Music"))
+        assertEquals(listOf(Nas.KIND_SMB), Nas.autoOrder("smb://pc/Music"))
+        assertEquals(listOf(Nas.KIND_WEBDAV), Nas.autoOrder("https://cloud.me/remote.php/dav/files/me"))
+        assertEquals(listOf(Nas.KIND_WEBDAV, Nas.KIND_QNAP), Nas.autoOrder("https://nas.local:5001"))
+        assertEquals(listOf(Nas.KIND_SMB, Nas.KIND_WEBDAV), Nas.autoOrder("nas.local/Music"))
+    }
+
     @Test fun readsWebDavListing() {
         val dir = "http://nas:5005/music/".toHttpUrl()
         val xml = """<?xml version="1.0"?>

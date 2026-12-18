@@ -91,6 +91,8 @@ object Nas {
         class Failed(val message: String) : LoginResult()
     }
 
+    /** Not saved: means "try each kind until one connects". */
+    const val KIND_AUTO = "auto"
     const val KIND_QNAP = "qnap"
     const val KIND_WEBDAV = "webdav"
     const val KIND_SMB = "smb"
@@ -577,6 +579,63 @@ object Nas {
     /** SMB: a stream of [path] from [position], and the file's length. */
     fun smbOpen(ctx: Context, path: String, position: Long): Pair<java.io.InputStream, Long> =
         other(ctx) { s -> Smb.open(smbContext(ctx, s), s.activeHost, s.activePort, path, position) }
+
+    /** The kind that last asked for a 2-step code or a certificate check, so the retry goes straight to it. */
+    @Volatile var lastAskingKind: String = KIND_QNAP
+        private set
+
+    /** Which kinds to try, in order, for what the person typed as the address. */
+    fun autoOrder(host: String): List<String> {
+        val t = host.trim().lowercase()
+        val path = splitAddress(host).third.isNotEmpty()
+        return when {
+            t.startsWith("smb://") || t.startsWith("\\\\") -> listOf(KIND_SMB)
+            t.startsWith("http://") || t.startsWith("https://") || t.startsWith("dav") || t.startsWith("webdav") ->
+                if (path) listOf(KIND_WEBDAV) else listOf(KIND_WEBDAV, KIND_QNAP)
+            path -> listOf(KIND_SMB, KIND_WEBDAV)
+            // File sharing first: nearly every server has it. Then QNAP's own sign-in, then WebDAV.
+            else -> listOf(KIND_SMB, KIND_QNAP, KIND_WEBDAV)
+        }
+    }
+
+    private fun kindLabel(kind: String) = when (kind) {
+        KIND_SMB -> "File sharing (SMB)"
+        KIND_WEBDAV -> "WebDAV"
+        else -> "QNAP File Station"
+    }
+
+    /** Tries each way of connecting until one works. Stops to ask for a 2-step code or certificate. */
+    fun loginAuto(
+        ctx: Context, name: String, host: String, remoteHost: String, portText: String, ssl: Boolean,
+        user: String, password: String, code: String, trustSha: String?, only: String? = null,
+        progress: (String) -> Unit = {}
+    ): LoginResult {
+        if (splitAddress(host).first.isEmpty()) return LoginResult.Failed("Fill in the server's address.")
+        val notes = ArrayList<String>()
+        for (kind in (if (only != null) listOf(only) else autoOrder(host))) {
+            progress(kindLabel(kind).uppercase() + "…")
+            val r = if (kind == KIND_QNAP) {
+                // QNAP's sign-in wants just the host; a typed port goes in the port box.
+                val (h, hp, _) = splitAddress(host)
+                val (rh, _, _) = splitAddress(remoteHost)
+                if (user.isBlank() || password.isEmpty()) {
+                    notes.add("${kindLabel(kind)}: needs a user name and password"); continue
+                }
+                login(ctx, name, h, rh, portText.ifBlank { hp?.toString() ?: "" }, ssl, user, password, code, trustSha, KIND_QNAP, progress)
+            } else {
+                login(ctx, name, host, remoteHost, portText, ssl, user, password, code, trustSha, kind, progress)
+            }
+            when (r) {
+                is LoginResult.Ok -> return r
+                is LoginResult.Need2sv, is LoginResult.Untrusted -> { lastAskingKind = kind; return r }
+                is LoginResult.Failed -> notes.add("${kindLabel(kind)}: " + r.message.lineSequence().first().trim())
+            }
+        }
+        return LoginResult.Failed(
+            "Couldn't connect to the server.\n" + notes.joinToString("\n") +
+                "\nCheck the address, user name and password, and that file sharing (SMB) is turned on in the server's settings."
+        )
+    }
 
     /** A valid session id, signing in again with the saved token when needed. */
     @Synchronized

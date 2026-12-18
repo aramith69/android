@@ -102,7 +102,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasSsl by mutableStateOf(Nas.settings(app)?.ssl ?: true)
     var nasCode by mutableStateOf("")
     /** Which kind of server: Nas.KIND_QNAP, KIND_SMB or KIND_WEBDAV. */
-    var nasKind by mutableStateOf(Nas.settings(app)?.kind ?: Nas.KIND_SMB)
+    /** Kind to sign in with; KIND_AUTO tries each until one connects. */
+    private var nasKind = Nas.KIND_AUTO
 
     // ---- Equalizer (mirrors AudioFx) ----
     var eqOn by mutableStateOf(AudioFx.eqOn); private set
@@ -628,14 +629,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val trust = nasCertSha
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust, kind = nasKind) { msg ->
-                    viewModelScope.launch { nasProgress = msg }
-                }
+                val report: (String) -> Unit = { msg -> viewModelScope.launch { nasProgress = msg } }
+                // Tries each way of connecting; after a 2-step or certificate question, goes straight back to the one that asked.
+                Nas.loginAuto(
+                    ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust,
+                    only = if (nasKind == Nas.KIND_AUTO) null else nasKind, progress = report
+                )
             }
             nasBusy = false
             nasProgress = ""
             when (r) {
                 is Nas.LoginResult.Ok -> {
+                    nasKind = Nas.KIND_AUTO
                     nasPassword = ""
                     nasCode = ""
                     nasNeedCode = false
@@ -646,14 +651,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     nasOpen(null)
                 }
                 is Nas.LoginResult.Need2sv -> {
+                    nasKind = Nas.lastAskingKind // the retry with the code goes straight there
                     nasNeedCode = true
                     nasError = "Enter the 6-digit code from your authenticator app."
                 }
                 is Nas.LoginResult.Untrusted -> {
+                    nasKind = Nas.lastAskingKind
                     nasCertSha = r.sha256
                     nasCertPrompt = r.fingerprint
                 }
-                is Nas.LoginResult.Failed -> nasError = r.message
+                is Nas.LoginResult.Failed -> {
+                    nasKind = Nas.KIND_AUTO
+                    nasError = r.message
+                }
             }
         }
     }
