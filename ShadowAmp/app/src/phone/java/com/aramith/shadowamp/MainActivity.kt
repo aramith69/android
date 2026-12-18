@@ -15,6 +15,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -72,12 +76,14 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
     BackHandler(enabled = vm.nasScreen == "relay") { vm.nasScreen = "browse" }
     BackHandler(enabled = vm.nasScreen != null && vm.nasScreen != "relay" && !(vm.nasScreen == "browse" && vm.nasPath != null)) { vm.nasScreen = null }
     // safeDrawing keeps everything clear of the status bar, camera cut-out and Android's navigation buttons.
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Pal.Bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Pal.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // A big screen held wide (a tablet like the Galaxy Tab in landscape): the player stays on the left,
+        // and the playlist, EQ and library share the right side.
+        if (maxWidth >= 900.dp) {
+            TabletLayout(vm, tab) { tab = it }
+        } else {
+    // On a tablet held upright, keep the phone layout to a comfortable width in the middle.
+    Column(Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val go: (Int) -> Unit = { tab = it }
             when {
@@ -93,6 +99,64 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
             }
         }
         BottomNav(tab) { vm.nasScreen = null; tab = it }
+    }
+        }
+    }
+}
+
+@Composable
+private fun TabletLayout(vm: PlayerViewModel, tab: Int, setTab: (Int) -> Unit) {
+    // The right side shows the playlist unless another tab was picked.
+    val right = if (tab == 0) 1 else tab
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxHeight().weight(0.44f)) {
+            PlayerScreen(vm) { if (it != 0) { vm.nasScreen = null; setTab(it) } }
+        }
+        Box(Modifier.fillMaxHeight().width(1.dp).background(Pal.Panel))
+        Column(Modifier.fillMaxHeight().weight(0.56f)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val go: (Int) -> Unit = { if (it != 0) setTab(it) }
+                when {
+                    vm.nasScreen == "login" -> NasLoginScreen(vm)
+                    vm.nasScreen == "browse" -> NasBrowseScreen(vm)
+                    vm.nasScreen == "relay" -> NasRelayScreen(vm)
+                    else -> when (right) {
+                        1 -> PlaylistScreen(vm, go)
+                        2 -> EqScreen(vm, go)
+                        else -> FoldersScreen(vm, go)
+                    }
+                }
+            }
+            SideNav(right) { vm.nasScreen = null; setTab(it) }
+        }
+    }
+}
+
+@Composable
+private fun SideNav(tab: Int, onTab: (Int) -> Unit) {
+    val items = listOf(
+        1 to ("PLAYLIST" to Icons.List),
+        2 to ("EQ" to Icons.Eq),
+        3 to ("LIBRARY" to Icons.Folder)
+    )
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Pal.Panel))
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceAround) {
+            items.forEach { (i, item) ->
+                val (label, icon) = item
+                val color = if (i == tab) Pal.Magenta else Pal.Muted
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(role = Role.Tab) { onTab(i) }
+                        .padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Ico(icon, color, 20.dp)
+                    T(label, 10.sp, color, spacing = 1.sp)
+                }
+            }
+        }
     }
 }
 
