@@ -61,6 +61,10 @@ object AudioFx {
 
     // ---- Visualiser feed: the processor writes a mono copy of what it plays ----
 
+    /** Loudest sample per channel since the meters last read them (0..1). */
+    @Volatile var peakL = 0f
+    @Volatile var peakR = 0f
+
     const val RING = 4096
     val ring = FloatArray(RING)
     @Volatile var ringPos = 0

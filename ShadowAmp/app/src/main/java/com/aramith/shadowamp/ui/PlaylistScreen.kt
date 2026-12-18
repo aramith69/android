@@ -74,9 +74,11 @@ fun PlaylistScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 LazyColumn {
                     items(rows) { (i, t) ->
                         TrackRow(
-                            i, t.display, Library.lengthText(t.durationMs),
+                            i, t.title.ifBlank { t.display }, Library.lengthText(t.durationMs),
                             current = i == vm.currentIndex,
                             selected = t.uri in vm.selected,
+                            sub = listOf(t.artist, t.directory.substringAfterLast('/')).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
+                            playing = vm.isPlaying,
                             modifier = Modifier.combinedClickable(
                                 onClick = { vm.toggleSelect(t.uri) },
                                 onDoubleClick = { vm.playIndex(i) },

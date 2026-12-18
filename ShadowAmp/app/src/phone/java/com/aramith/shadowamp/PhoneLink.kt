@@ -93,6 +93,15 @@ object PhoneRemote {
         }
     }
 
+    /** A command from the phone itself (the home screen widget). */
+    fun local(ctx: Context, json: String) {
+        main.post {
+            app = ctx.applicationContext
+            val o = runCatching { JSONObject(json) }.getOrNull() ?: return@post
+            withController { c -> handle(c, o) }
+        }
+    }
+
     private fun withController(block: (MediaController) -> Unit) {
         controller?.let {
             if (it.isConnected) {

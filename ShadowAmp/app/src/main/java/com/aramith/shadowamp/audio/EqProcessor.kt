@@ -99,6 +99,8 @@ class EqProcessor : BaseAudioProcessor() {
         val ring = AudioFx.ring
         val mask = AudioFx.RING - 1
 
+        var pkL = 0.0
+        var pkR = 0.0
         for (f in 0 until frames) {
             g += step
             var mono = 0.0
@@ -124,11 +126,16 @@ class EqProcessor : BaseAudioProcessor() {
                 if (x > 1.0) x = 1.0 else if (x < -1.0) x = -1.0
                 if (isFloat) out.putFloat(x.toFloat()) else out.putShort((x * 32767.0).toInt().toShort())
                 mono += x
+                val ax = if (x < 0) -x else x
+                if (c == 0) { if (ax > pkL) pkL = ax } else if (ax > pkR) pkR = ax
             }
             ring[rp] = (mono / channels).toFloat()
             rp = (rp + 1) and mask
         }
         gainNow = target
+        if (channels == 1) pkR = pkL
+        if (pkL > AudioFx.peakL) AudioFx.peakL = pkL.toFloat()
+        if (pkR > AudioFx.peakR) AudioFx.peakR = pkR.toFloat()
         AudioFx.ringPos = rp
         AudioFx.ringRate = rate
         inputBuffer.position(limit)

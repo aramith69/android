@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.mutableStateOf
@@ -174,18 +175,23 @@ fun Bevel(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     desc: String? = null,
+    glow: Color? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val shape = RoundedCornerShape(3.dp)
+    val shape = RoundedCornerShape(4.dp)
     Row(
         modifier
+            .let { if (glow != null) it.shadow(10.dp, shape, ambientColor = glow, spotColor = glow) else it }
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(Pal.BtnTop, Pal.BtnBottom)))
+            .background(
+                if (pressed) Brush.verticalGradient(listOf(Color(0xFF15131B), Color(0xFF1F1D26)))
+                else Brush.verticalGradient(listOf(Color(0xFF34303F), Color(0xFF1A1821), Color(0xFF15131B)))
+            )
             .border(1.dp, Pal.Edge, shape)
             .drawBehind {
-                val top = if (pressed) Pal.Shadow else Pal.Hi
+                val top = if (pressed) Pal.Shadow else Color(0xFF55506A)
                 val bottom = if (pressed) Pal.Hi else Pal.Shadow
                 val w = 1.5.dp.toPx()
                 drawLine(top, Offset(w, w), Offset(size.width - w, w), w)
@@ -215,24 +221,30 @@ fun Grooves(modifier: Modifier) {
 @Composable
 fun GrooveTitle(title: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Rivet()
         Grooves(Modifier.weight(1f))
         T(title, 11.sp, Pal.Muted, FontWeight.SemiBold, spacing = 3.sp)
         Grooves(Modifier.weight(1f))
+        Rivet()
     }
 }
 
 /** A metal panel with the grooved title strip along the top. */
 @Composable
 fun Panel(title: String, modifier: Modifier = Modifier, gap: Dp = 10.dp, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(8.dp)
     Column(
         modifier
             .clip(shape)
-            .background(Pal.Panel)
+            .background(
+                Brush.verticalGradient(
+                    0f to Color(0xFF2B2833), 0.48f to Color(0xFF1B1922), 0.52f to Color(0xFF15131A), 1f to Color(0xFF1D1B24)
+                )
+            )
             .border(1.dp, Pal.Edge, shape)
             .drawBehind {
-                drawLine(Pal.PanelHi, Offset(0f, 1f), Offset(size.width, 1f), 1.5f)
-                drawLine(Pal.PanelHi, Offset(1f, 0f), Offset(1f, size.height), 1.5f)
+                drawLine(Color(0xFF4A4558), Offset(0f, 1f), Offset(size.width, 1f), 1.5f)
+                drawLine(Color(0xFF4A4558), Offset(1f, 0f), Offset(1f, size.height), 1.5f)
             }
             .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(gap)
@@ -245,15 +257,26 @@ fun Panel(title: String, modifier: Modifier = Modifier, gap: Dp = 10.dp, content
 /** The dark recessed display. */
 @Composable
 fun LcdBox(modifier: Modifier = Modifier, padding: Dp = 8.dp, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(3.dp)
+    val shape = RoundedCornerShape(4.dp)
     Column(
         modifier
             .clip(shape)
-            .background(Pal.Lcd)
+            .background(Color(0xFF04050A))
             .border(1.dp, Color.Black, shape)
             .drawBehind {
                 drawLine(Color.Black, Offset(0f, 1f), Offset(size.width, 1f), 3f)
                 drawLine(Color.Black, Offset(1f, 0f), Offset(1f, size.height), 3f)
+            }
+            .drawWithContent {
+                drawContent()
+                // faint scanlines, like an old display
+                val step = 3.dp.toPx() / 1.5f
+                var y = step
+                val line = Color.Black.copy(alpha = 0.22f)
+                while (y < size.height) {
+                    drawLine(line, Offset(0f, y), Offset(size.width, y), 1f)
+                    y += step
+                }
             }
             .padding(padding),
         content = content

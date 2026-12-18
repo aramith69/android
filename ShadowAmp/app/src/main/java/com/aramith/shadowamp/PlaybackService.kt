@@ -37,6 +37,17 @@ import kotlin.math.min
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var retries = 0
+    private val widgetNow = Runnable { session?.player?.let { WidgetUpdater.update(this, it) } }
+
+    /** While playing, nudge the widget's progress bar along every 5 seconds (its clock ticks by itself). */
+    private val widgetTick: Runnable = object : Runnable {
+        override fun run() {
+            val p = session?.player
+            if (p != null && p.isPlaying) WidgetUpdater.update(this@PlaybackService, p)
+            handler.postDelayed(this, 5_000)
+        }
+    }
+
     private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val handler = Handler(Looper.getMainLooper())
 
@@ -87,6 +98,12 @@ class PlaybackService : MediaSessionService() {
                 retries = 0
             }
 
+            // Keep the home screen widget up to date (song, play/pause, shuffle, repeat).
+            override fun onEvents(player: Player, events: Player.Events) {
+                handler.removeCallbacks(widgetNow)
+                handler.postDelayed(widgetNow, 200)
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 // Playing again: the next drop gets the full set of retries.
                 if (state == Player.STATE_READY) retries = 0
@@ -133,6 +150,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         handler.post(fadeTick)
+        handler.post(widgetTick)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -144,6 +162,10 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(fadeTick)
+        handler.removeCallbacks(widgetTick)
+        handler.removeCallbacks(widgetNow)
+        // Show the widget paused, so its clock doesn't keep running after the player has gone.
+        if (!BuildConfig.IS_WATCH) runCatching { WidgetUpdater.push(this, WidgetUpdater.saved(this)) }
         WatchNet.stop(this)
         session?.run {
             player.release()

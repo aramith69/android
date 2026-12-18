@@ -50,7 +50,7 @@ fun EqScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                 Bevel({ vm.resetEq() }, m) { T("RESET", 12.sp, Pal.Text, FontWeight.Bold, spacing = 1.sp) }
             }
 
-            LcdBox(Modifier.fillMaxWidth().height(52.dp), padding = 0.dp) {
+            LcdBox(Modifier.fillMaxWidth().height(72.dp), padding = 0.dp) {
                 val color = if (vm.eqOn) Pal.Cyan else Pal.PanelHi
                 val values = vm.bands.toList()
                 Canvas(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
@@ -61,8 +61,18 @@ fun EqScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
                     values.forEachIndexed { i, v ->
                         val h = maxOf(2.dp.toPx(), abs(v) / 12f * mid)
                         val top = if (v >= 0) mid - h else mid
-                        drawRoundRect(color, Offset(slot * i + slot / 2 - w / 2, top), Size(w, h), CornerRadius(2.dp.toPx()))
+                        drawRoundRect(color.copy(alpha = 0.45f), Offset(slot * i + slot / 2 - w / 2, top), Size(w, h), CornerRadius(2.dp.toPx()))
                     }
+                    // the EQ curve through the band settings
+                    val curve = androidx.compose.ui.graphics.Path()
+                    values.forEachIndexed { i, v ->
+                        val x = slot * i + slot / 2
+                        val y = mid - v / 12f * mid
+                        if (i == 0) curve.moveTo(x, y) else curve.lineTo(x, y)
+                    }
+                    val line = if (vm.eqOn) Pal.Magenta else Pal.PanelHi
+                    drawPath(curve, line.copy(alpha = 0.3f), style = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx()))
+                    drawPath(curve, line, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
                 }
             }
 
@@ -101,9 +111,7 @@ fun EqScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
 }
 
 @Composable
-private fun Led(on: Boolean) {
-    Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) Pal.Cyan else Pal.LcdDim))
-}
+private fun Led(on: Boolean) = ButtonLed(on)
 
 @Composable
 private fun BandColumn(label: String, value: Float, desc: String, onChange: (Float) -> Unit) {

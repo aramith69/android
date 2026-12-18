@@ -113,7 +113,7 @@ fun ShadowAmpApp(vm: PlayerViewModel) {
 private fun TabletLayout(vm: PlayerViewModel, tab: Int, sideBySide: Boolean, setTab: (Int) -> Unit) {
     // The second pane shows the playlist unless another tab was picked.
     val right = if (tab == 0) 1 else tab
-    val player: @Composable () -> Unit = { PlayerScreen(vm) { if (it != 0) { vm.nasScreen = null; setTab(it) } } }
+    val player: @Composable () -> Unit = { PlayerScreen(vm, { if (it != 0) { vm.nasScreen = null; setTab(it) } }, tablet = true) }
     val rest: @Composable () -> Unit = { TabletRest(vm, right, setTab) }
     if (sideBySide) {
         Row(Modifier.fillMaxSize()) {

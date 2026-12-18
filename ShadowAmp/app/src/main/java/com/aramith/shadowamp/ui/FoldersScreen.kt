@@ -41,6 +41,16 @@ fun FoldersScreen(vm: PlayerViewModel, go: (Int) -> Unit) {
         ScreenHeader("MUSIC FOLDERS") { go(0) }
 
         Panel("LIBRARY STATUS", gap = 8.dp) {
+            if (vm.nasSignedIn) LcdBox(Modifier.fillMaxWidth(), padding = 10.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Ico("M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 7h8M8 11h8", Pal.Cyan, 34.dp, 1.6f)
+                    Column(Modifier.weight(1f)) {
+                        Lit(vm.nasLabel.uppercase(), 22.sp)
+                        T(if (vm.scanning) "SCANNING THE NAS…" else "CONNECTED · ${vm.libraryCount} SONGS", 16.sp, Deck.LcdText2, lcd = true)
+                    }
+                    LedDot(true)
+                }
+            }
             LcdBox(Modifier.fillMaxWidth()) {
                 Row {
                     T("${vm.libraryCount} TRACKS", 22.sp, Pal.Cyan, lcd = true, modifier = Modifier.weight(1f))
