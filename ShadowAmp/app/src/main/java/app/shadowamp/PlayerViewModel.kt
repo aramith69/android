@@ -81,7 +81,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var scanText by mutableStateOf(""); private set
     var playError by mutableStateOf<String?>(null); private set
 
-    // ---- NAS (QNAP) ----
+    // ---- Personal server (QNAP, WebDAV or SMB) ----
     var nasScreen by mutableStateOf<String?>(null)   // "login" or "browse"
     var nasBusy by mutableStateOf(false); private set
     var nasError by mutableStateOf<String?>(null); private set
@@ -93,7 +93,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasLabel by mutableStateOf(Nas.activeLabel(app)); private set
     var nasPath by mutableStateOf<String?>(null); private set
     val nasEntries = mutableStateListOf<Nas.Entry>()
-    var nasName by mutableStateOf(Nas.settings(app)?.name ?: "My NAS")
+    var nasName by mutableStateOf(Nas.settings(app)?.name ?: "My server")
     var nasHost by mutableStateOf(Nas.settings(app)?.host ?: "")
     var nasRemote by mutableStateOf(Nas.settings(app)?.remote ?: "")
     var nasUser by mutableStateOf(Nas.settings(app)?.user ?: "")
@@ -101,6 +101,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var nasPort by mutableStateOf("")
     var nasSsl by mutableStateOf(Nas.settings(app)?.ssl ?: true)
     var nasCode by mutableStateOf("")
+    /** Which kind of server: Nas.KIND_QNAP, KIND_SMB or KIND_WEBDAV. */
+    var nasKind by mutableStateOf(Nas.settings(app)?.kind ?: Nas.KIND_SMB)
 
     // ---- Equalizer (mirrors AudioFx) ----
     var eqOn by mutableStateOf(AudioFx.eqOn); private set
@@ -626,7 +628,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val trust = nasCertSha
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust) { msg ->
+                Nas.login(ctx, nasName, nasHost, nasRemote, nasPort, nasSsl, nasUser, nasPassword, nasCode, trust, kind = nasKind) { msg ->
                     viewModelScope.launch { nasProgress = msg }
                 }
             }
@@ -683,7 +685,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun nasUp() {
         val p = nasPath ?: run { nasScreen = null; return }
         val parent = p.substringBeforeLast('/', "")
-        nasOpen(if (parent.isEmpty()) null else parent)
+        // Don't go above the folder the server's address points at (the list of top folders).
+        val root = Nas.rootPath(ctx).trimEnd('/')
+        nasOpen(if (parent.isEmpty() || parent.length <= root.length) null else parent)
     }
 
     fun nasUseFolder() {

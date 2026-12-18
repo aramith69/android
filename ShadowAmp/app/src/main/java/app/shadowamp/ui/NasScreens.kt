@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shadowamp.PlayerViewModel
+import app.shadowamp.nas.Nas
 
 @Composable
 fun NasLoginScreen(vm: PlayerViewModel) {
@@ -39,28 +40,55 @@ fun NasLoginScreen(vm: PlayerViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ScreenHeader("CONNECT TO NAS") { vm.nasScreen = null }
-        Panel("QNAP SIGN-IN", gap = 8.dp) {
-            T("Sign in to your QNAP NAS with your own NAS user account.", 13.sp, Pal.Muted, maxLines = 2)
+        ScreenHeader("CONNECT TO SERVER") { vm.nasScreen = null }
+        Panel("SERVER TYPE", gap = 8.dp) {
+            T("Play music from your own NAS, PC or home server. Pick how it shares files:", 13.sp, Pal.Muted, maxLines = 3)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KindButton(vm, Nas.KIND_SMB, "SMB", Modifier.weight(1f))
+                KindButton(vm, Nas.KIND_WEBDAV, "WEBDAV", Modifier.weight(1f))
+                KindButton(vm, Nas.KIND_QNAP, "QNAP", Modifier.weight(1f))
+            }
+            T(
+                when (vm.nasKind) {
+                    Nas.KIND_SMB -> "Windows file sharing. Works with Windows PCs, Macs and most NAS boxes (Synology, QNAP, Asus, WD, TrueNAS, Unraid, Raspberry Pi…)."
+                    Nas.KIND_WEBDAV -> "WebDAV file sharing, for example Synology WebDAV Server, Nextcloud, ownCloud or a router with WebDAV."
+                    else -> "QNAP File Station, with 2-step verification support."
+                },
+                12.sp, Pal.Cyan, maxLines = 4
+            )
+        }
+        Panel("SIGN-IN", gap = 8.dp) {
+            T(
+                when (vm.nasKind) {
+                    Nas.KIND_SMB -> "Use the same user name and password you use to open the shared folders. Leave both blank for guest access."
+                    Nas.KIND_WEBDAV -> "Use your account on the server. You can add a folder to the address, e.g. nas.local:5006/music."
+                    else -> "Sign in to your QNAP NAS with your own NAS user account."
+                },
+                13.sp, Pal.Muted, maxLines = 4
+            )
             Field("Connection name", vm.nasName, { vm.nasName = it })
-            Field("Home address (LAN IP)", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
+            Field(if (vm.nasKind == Nas.KIND_SMB) "Home address (IP or PC name)" else "Home address (LAN IP)", vm.nasHost, { vm.nasHost = it }, KeyboardType.Uri)
             Field("Away address (optional, e.g. Tailscale or VPN)", vm.nasRemote, { vm.nasRemote = it }, KeyboardType.Uri)
-            T("Home address: your NAS's local IP address. Away address: how you reach it from outside, for example its Tailscale address. ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
-            Field("User name", vm.nasUser, { vm.nasUser = it })
-            Field("NAS password", vm.nasPassword, { vm.nasPassword = it }, KeyboardType.Password, password = true)
+            T("Home address: the server's local IP address. Away address: how you reach it from outside, for example its Tailscale address. ShadowAmp tries home first and switches by itself.", 12.sp, Pal.Muted, maxLines = 4)
+            Field(if (vm.nasKind == Nas.KIND_QNAP) "User name" else "User name (optional)", vm.nasUser, { vm.nasUser = it })
+            Field("Password", vm.nasPassword, { vm.nasPassword = it }, KeyboardType.Password, password = true)
             Field("Port (leave blank to detect)", vm.nasPort, { vm.nasPort = it.filter(Char::isDigit) }, KeyboardType.Number)
-            OptionRow("Secure login (SSL)", vm.nasSsl) { vm.nasSsl = !vm.nasSsl }
-            if (!vm.nasSsl) T("Without SSL your password is sent unencrypted. Keep it on when using mobile data.", 12.sp, Pal.Magenta, maxLines = 3)
-            if (vm.nasNeedCode) Field("2-step verification code", vm.nasCode, { vm.nasCode = it.filter(Char::isDigit).take(8) }, KeyboardType.Number)
+            if (vm.nasKind != Nas.KIND_SMB) {
+                OptionRow("Secure login (SSL)", vm.nasSsl) { vm.nasSsl = !vm.nasSsl }
+                if (!vm.nasSsl) T("Without SSL your password is sent unencrypted. Keep it on when using mobile data.", 12.sp, Pal.Magenta, maxLines = 3)
+            } else {
+                T("SMB is meant for your home network. Away from home, use it through Tailscale or a VPN, never opened to the internet.", 12.sp, Pal.Muted, maxLines = 3)
+            }
+            if (vm.nasNeedCode && vm.nasKind == Nas.KIND_QNAP) Field("2-step verification code", vm.nasCode, { vm.nasCode = it.filter(Char::isDigit).take(8) }, KeyboardType.Number)
 
             vm.nasCertPrompt?.let { fp ->
                 LcdBox(Modifier.fillMaxWidth()) {
-                    T("THE NAS USES ITS OWN SECURITY CERTIFICATE", 18.sp, Pal.Magenta, lcd = true, maxLines = 2)
+                    T("THE SERVER USES ITS OWN SECURITY CERTIFICATE", 18.sp, Pal.Magenta, lcd = true, maxLines = 2)
                     T("FINGERPRINT $fp", 16.sp, Pal.Cyan, lcd = true, maxLines = 2)
-                    T("Many home NAS boxes use their own certificate. Only trust it if this is your NAS.", 12.sp, Pal.Muted, maxLines = 3)
+                    T("Many home servers use their own certificate. Only trust it if this is your server.", 12.sp, Pal.Muted, maxLines = 3)
                 }
                 Bevel({ vm.nasTrustCertificate() }, Modifier.fillMaxWidth().height(48.dp)) {
-                    T("TRUST THIS NAS AND CONNECT", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
+                    T("TRUST THIS SERVER AND CONNECT", 12.sp, Pal.Magenta, FontWeight.Bold, spacing = 1.sp)
                 }
             }
 
@@ -84,7 +112,7 @@ fun NasLoginScreen(vm: PlayerViewModel) {
 @Composable
 fun NasBrowseScreen(vm: PlayerViewModel) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenHeader("NAS FOLDERS") { vm.nasScreen = null }
+        ScreenHeader("SERVER FOLDERS") { vm.nasScreen = null }
         Panel("PICK A MUSIC FOLDER", Modifier.weight(1f), gap = 8.dp) {
             LcdBox(Modifier.fillMaxWidth()) {
                 T(vm.nasLabel.uppercase(), 16.sp, Pal.Muted, lcd = true)
@@ -112,9 +140,17 @@ fun NasBrowseScreen(vm: PlayerViewModel) {
                 )
             }
             Bevel({ vm.nasSignOut() }, Modifier.fillMaxWidth().height(44.dp)) {
-                T("SIGN OUT OF NAS", 12.sp, Pal.Muted, FontWeight.Bold, spacing = 1.sp)
+                T("SIGN OUT OF SERVER", 12.sp, Pal.Muted, FontWeight.Bold, spacing = 1.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun KindButton(vm: PlayerViewModel, kind: String, label: String, modifier: Modifier) {
+    val on = vm.nasKind == kind
+    Bevel({ vm.nasKind = kind }, modifier.height(44.dp), "$label server") {
+        T(label, 12.sp, if (on) Pal.Cyan else Pal.Muted, FontWeight.Bold, spacing = 1.sp)
     }
 }
 

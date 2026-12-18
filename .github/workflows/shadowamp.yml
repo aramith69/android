@@ -27,6 +27,48 @@ jobs:
           gradle-version: "8.11.1"
       - name: Check the Android SDK
         run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms" | tail -3
+      - name: Start test servers (WebDAV and SMB)
+        working-directory: .
+        run: |
+          set -e
+          mkdir -p "/tmp/srv/music/Album One" "/tmp/srv/music/Café #1"
+          python3 -c "open('/tmp/srv/music/Album One/01 Song.mp3','wb').write(bytes(range(256))*400)"
+          cp "/tmp/srv/music/Album One/01 Song.mp3" "/tmp/srv/music/Café #1/02 Other #2.flac"
+          chmod -R a+rX /tmp/srv
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq samba > /dev/null
+          sudo useradd -M -s /usr/sbin/nologin shadowtest || true
+          printf 'Test pass 1\nTest pass 1\n' | sudo smbpasswd -a -s shadowtest
+          printf '\n[music]\n  path = /tmp/srv/music\n  read only = yes\n  valid users = shadowtest\n' | sudo tee -a /etc/samba/smb.conf > /dev/null
+          sudo systemctl restart smbd
+          pip install -q wsgidav cheroot
+          cat > /tmp/wsgidav.yaml <<'YAML'
+          host: 127.0.0.1
+          port: 8099
+          provider_mapping:
+            "/": "/tmp/srv"
+          http_authenticator:
+            accept_basic: true
+            accept_digest: false
+            default_to_digest: false
+          simple_dc:
+            user_mapping:
+              "*":
+                "shadow":
+                  password: "Test pass 1"
+          YAML
+          nohup wsgidav --config=/tmp/wsgidav.yaml > /tmp/wsgidav.log 2>&1 &
+          sleep 4
+          curl -s -o /dev/null -w "WebDAV answers %{http_code}\n" -u "shadow:Test pass 1" -X PROPFIND -H "Depth: 0" http://127.0.0.1:8099/music/
+      - name: Test the server code against them
+        env:
+          DAV_URL: http://127.0.0.1:8099
+          DAV_USER: shadow
+          DAV_PASS: Test pass 1
+          SMB_HOST: 127.0.0.1
+          SMB_USER: shadowtest
+          SMB_PASS: Test pass 1
+        run: gradle testPhoneDebugUnitTest --no-daemon --stacktrace -i | grep -E "ServerTest|WebDAV|SMB|PASSED|FAILED|SKIPPED|tests completed|BUILD" || true; test -z "$(find app/build/test-results -name '*.xml' -exec grep -l '<failure' {} +)" && ls app/build/test-results/testPhoneDebugUnitTest/
       - name: Build
         run: gradle assembleRelease bundlePhoneRelease --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4

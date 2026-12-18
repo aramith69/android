@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import app.shadowamp.FoundFile
 import okhttp3.Call
+import okhttp3.Credentials
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -51,8 +52,9 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * Talks to a QNAP NAS through its File Station: sign-in, folder listing and file download.
- * Sign-in keeps a "remember me" token (encrypted on the phone), not the password.
+ * Talks to a personal server: a QNAP NAS through its File Station, any WebDAV server, or any
+ * SMB (Windows file sharing) server. Sign-in details are kept encrypted on the device.
+ * QNAP keeps a "remember me" token rather than the password where it can.
  */
 object Nas {
     const val SCHEME = "qnap"
@@ -66,7 +68,11 @@ object Nas {
         val certSha256: String,
         val remote: String,
         val remotePort: Int,
-        val useRemote: Boolean
+        val useRemote: Boolean,
+        /** "qnap", "webdav" or "smb". */
+        val kind: String = KIND_QNAP,
+        /** WebDAV only: the folder the server's address points at, e.g. "/remote.php/dav/files/me". */
+        val root: String = ""
     ) {
         val activeHost: String get() = when {
             useRemote && remote.isNotEmpty() -> remote
@@ -85,6 +91,10 @@ object Nas {
         class Failed(val message: String) : LoginResult()
     }
 
+    const val KIND_QNAP = "qnap"
+    const val KIND_WEBDAV = "webdav"
+    const val KIND_SMB = "smb"
+
     private const val PREFS = "nas"
     private val AUDIO_EXT = setOf("mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "mka")
 
@@ -102,8 +112,19 @@ object Nas {
         return Settings(
             p.getString("name", "NAS") ?: "NAS", host, p.getInt("port", 443),
             p.getBoolean("ssl", true), p.getString("user", "") ?: "", p.getString("cert", "") ?: "",
-            p.getString("remote", "") ?: "", p.getInt("rport", 0), p.getBoolean("useRemote", false)
+            p.getString("remote", "") ?: "", p.getInt("rport", 0), p.getBoolean("useRemote", false),
+            p.getString("kind", KIND_QNAP) ?: KIND_QNAP, p.getString("root", "") ?: ""
         )
+    }
+
+    /** The highest folder the browser should go up to ("" = the server's top). */
+    fun rootPath(ctx: Context): String = settings(ctx)?.takeIf { it.kind != KIND_QNAP }?.root ?: ""
+
+    /** The default ports to try for this kind of server. */
+    private fun defaultPorts(kind: String, ssl: Boolean): List<Int> = when (kind) {
+        KIND_SMB -> listOf(445)
+        KIND_WEBDAV -> if (ssl) listOf(443, 5006, 8443) else listOf(80, 5005, 8080)
+        else -> if (ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
     }
 
     fun isSignedIn(ctx: Context): Boolean {
@@ -115,6 +136,8 @@ object Nas {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         p.edit().remove("token").remove("pw").remove("sid").apply()
         invalidate()
+        smbCtx = null
+        cachedClient = null
     }
 
     fun invalidate() {
@@ -138,6 +161,7 @@ object Nas {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         o.put("name", s.name).put("host", s.host).put("port", s.port).put("ssl", s.ssl).put("user", s.user)
             .put("cert", s.certSha256).put("remote", s.remote).put("rport", s.remotePort)
+            .put("kind", s.kind).put("root", s.root)
         p.getString("token", null)?.let { decrypt(it) }?.let { o.put("token", it) }
         p.getString("pw", null)?.let { decrypt(it) }?.let { o.put("pw", it) }
         (sid ?: p.getString("sid", null)?.let { decrypt(it) })?.let { o.put("sid", it) }
@@ -152,6 +176,7 @@ object Nas {
             .putInt("port", o.optInt("port", 443)).putBoolean("ssl", o.optBoolean("ssl", true))
             .putString("user", o.optString("user")).putString("cert", o.optString("cert"))
             .putString("remote", o.optString("remote")).putInt("rport", o.optInt("rport", 0))
+            .putString("kind", o.optString("kind", KIND_QNAP).ifEmpty { KIND_QNAP }).putString("root", o.optString("root"))
             .putBoolean("useRemote", false).putBoolean("wifi", false)
         o.optString("token").takeIf { it.isNotEmpty() }?.let { e.putString("token", encrypt(it)) }
         o.optString("pw").takeIf { it.isNotEmpty() }?.let { e.putString("pw", encrypt(it)) }
@@ -161,6 +186,7 @@ object Nas {
         triedStoredSid = false
         needsSignIn = false
         cachedClient = null
+        smbCtx = null
     }
 
     // ---------- Connection ----------
@@ -172,9 +198,10 @@ object Nas {
         val s = settings(ctx)
         val wifi = if (s != null && s.route == "lan" &&
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("wifi", false)) wifiNetwork(ctx) else null
-        val key = "${s?.route}|${s?.activeHost}|${s?.ssl}|${s?.certSha256}|$wifi"
+        val key = "${s?.kind}|${s?.route}|${s?.activeHost}|${s?.ssl}|${s?.certSha256}|$wifi"
         cachedClient?.let { if (cachedFor == key) return it }
-        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.activeHost ?: "", wifi)
+        val auth = if (s?.kind == KIND_WEBDAV) davAuth(ctx, s) else null
+        val c = buildClient(s?.ssl == true, s?.certSha256 ?: "", s?.activeHost ?: "", wifi, auth = auth)
         cachedClient = c
         cachedFor = key
         return c
@@ -209,8 +236,22 @@ object Nas {
         }
     }
 
-    private fun buildClient(ssl: Boolean, pinSha: String, host: String, network: Network? = null, probe: Boolean = false): OkHttpClient {
+    /** The WebDAV sign-in, sent with each request (only to this server). Null = no account. */
+    private fun davAuth(ctx: Context, s: Settings): String? {
+        if (s.user.isBlank()) return null
+        val pw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pw", null)?.let { decrypt(it) } ?: return null
+        return Credentials.basic(s.user, pw, Charsets.UTF_8)
+    }
+
+    private fun buildClient(
+        ssl: Boolean, pinSha: String, host: String, network: Network? = null, probe: Boolean = false, auth: String? = null
+    ): OkHttpClient {
         val b = OkHttpClient.Builder()
+        if (auth != null) b.addInterceptor { chain ->
+            val r = chain.request()
+            chain.proceed(if (r.header("Authorization") == null && r.url.host.equals(host, true))
+                r.newBuilder().header("Authorization", auth).build() else r)
+        }
             .connectTimeout(if (probe) 4 else 6, TimeUnit.SECONDS)
             .readTimeout(if (probe) 8 else 30, TimeUnit.SECONDS)
         if (probe) b.callTimeout(9, TimeUnit.SECONDS)
@@ -278,8 +319,10 @@ object Nas {
     fun login(
         ctx: Context, name: String, host: String, remoteHost: String, portText: String, ssl: Boolean,
         user: String, password: String, code: String, trustSha: String?,
+        kind: String = KIND_QNAP,
         progress: (String) -> Unit = {}
     ): LoginResult {
+        if (kind != KIND_QNAP) return loginOther(ctx, kind, name, host, remoteHost, portText, ssl, user, password, trustSha, progress)
         val h = clean(host)
         val r = clean(remoteHost)
         if (h.isEmpty() || user.isBlank() || password.isEmpty()) return LoginResult.Failed("Fill in the address, user name and password.")
@@ -369,6 +412,172 @@ object Nas {
         return LoginResult.Failed("Couldn't reach the NAS.\n" + tried.joinToString("\n") + vpnHint + "\n$hint".trimEnd())
     }
 
+    /**
+     * Splits what the person typed ("192.168.1.20", "nas.local:5006", "https://cloud.me/dav/music",
+     * "\\\\SERVER\\Music") into the host, a port if one was given, and a folder path ("" for none).
+     */
+    fun splitAddress(text: String): Triple<String, Int?, String> {
+        var t = text.trim()
+        for (pre in listOf("https://", "http://", "smb://", "davs://", "dav://", "webdavs://", "webdav://")) {
+            if (t.startsWith(pre, true)) { t = t.substring(pre.length); break }
+        }
+        t = t.replace('\\', '/').trimStart('/')
+        val slash = t.indexOf('/')
+        val hostPort = if (slash >= 0) t.substring(0, slash) else t
+        val rawPath = if (slash >= 0) t.substring(slash + 1).trim('/') else ""
+        var host = hostPort
+        var port: Int? = null
+        if (hostPort.startsWith("[")) {
+            val end = hostPort.indexOf(']')
+            if (end > 0) {
+                host = hostPort.substring(1, end)
+                port = hostPort.substring(end + 1).removePrefix(":").toIntOrNull()
+            }
+        } else if (hostPort.count { it == ':' } == 1) {
+            host = hostPort.substringBefore(':')
+            port = hostPort.substringAfter(':').toIntOrNull()
+        }
+        // A pasted address can have %20 and the like in it.
+        val path = if (rawPath.isEmpty()) "" else
+            ("http://x/" + rawPath).toHttpUrlOrNull()?.pathSegments?.filter { it.isNotEmpty() }?.joinToString("/", "/")
+                ?: "/$rawPath"
+        return Triple(host.trim(), port, path)
+    }
+
+    /** Sign-in for a WebDAV or SMB server: checks the address and account, then saves them. */
+    private fun loginOther(
+        ctx: Context, kind: String, name: String, host: String, remoteHost: String, portText: String, ssl0: Boolean,
+        user: String, password: String, trustSha: String?, progress: (String) -> Unit
+    ): LoginResult {
+        val (h, hPort, hPath) = splitAddress(host)
+        val (r0, rPort, _) = splitAddress(remoteHost)
+        if (h.isEmpty()) return LoginResult.Failed("Fill in the server's address.")
+        if (user.isNotBlank() && password.isEmpty()) return LoginResult.Failed("Fill in the password, or leave the user name blank to connect as a guest.")
+        val ssl = kind == KIND_WEBDAV && ssl0
+        val r = if (r0.equals(h, true)) "" else r0
+        val typed = portText.trim().toIntOrNull()
+        val homePorts = listOfNotNull(typed ?: hPort).ifEmpty { defaultPorts(kind, ssl) }
+        val awayPorts = listOfNotNull(typed ?: rPort).ifEmpty { defaultPorts(kind, ssl) }
+        val pin = trustSha ?: ""
+        val root = hPath
+        val tried = ArrayList<String>()
+        val wifi = if (kind == KIND_WEBDAV) wifiNetwork(ctx) else null
+        // Same order as for QNAP: on Wi-Fi the home address first; on mobile data the away address first.
+        val routes = ArrayList<Triple<String, Network?, String>>()
+        if (onWifi(ctx)) {
+            if (wifi != null) routes.add(Triple(h, wifi, " over Wi-Fi"))
+            routes.add(Triple(h, null, ""))
+            if (r.isNotEmpty()) routes.add(Triple(r, null, ""))
+        } else {
+            if (r.isNotEmpty()) routes.add(Triple(r, null, ""))
+            routes.add(Triple(h, null, ""))
+        }
+        val auth = if (user.isBlank()) null else Credentials.basic(user.trim(), password, Charsets.UTF_8)
+        for ((target, route, via0) in routes) for (port in (if (target == h) homePorts else awayPorts)) {
+            val via = if (target == h) via0 else " ($target)"
+            progress("TRYING ${target.uppercase()} : $port${via.uppercase()}")
+            if (kind == KIND_SMB) {
+                if (!Smb.probe(target, port, 5000)) {
+                    tried.add("$port$via: no answer from file sharing")
+                    continue
+                }
+                try {
+                    Smb.list(Smb.context(user, password), target, port, root.ifEmpty { "/" })
+                } catch (e: IOException) {
+                    return LoginResult.Failed(e.message ?: "The server refused the connection.")
+                }
+            } else {
+                val client = buildClient(ssl, pin, target, route, probe = true, auth = auth)
+                val base = HttpUrl.Builder().scheme(if (ssl) "https" else "http").host(target).port(port).build()
+                try {
+                    val code = Dav.probe(client, base, root)
+                    when (code) {
+                        207 -> Unit
+                        401, 403 -> return LoginResult.Failed(
+                            if (user.isBlank()) "The server needs a user name and password." else "The server didn't accept the user name or password."
+                        )
+                        404 -> { tried.add("$port$via: that folder isn't on the server (HTTP 404)"); continue }
+                        else -> { tried.add("$port$via: answered, but not as WebDAV (HTTP $code)"); continue }
+                    }
+                } catch (e: SSLException) {
+                    var detail = e.message ?: e.javaClass.simpleName
+                    if (ssl && pin.isEmpty()) {
+                        val (sha, why) = fetchCert(target, port, route)
+                        if (sha != null) return LoginResult.Untrusted(pretty(sha), sha)
+                        detail += " / reading certificate: $why"
+                    }
+                    tried.add("$port$via: secure connection failed ($detail)")
+                    continue
+                } catch (e: IOException) {
+                    tried.add("$port$via: ${reason(e)}")
+                    continue
+                }
+            }
+            val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("kind", kind).putString("root", root)
+                .putString("name", name.ifBlank { "My server" }).putString("host", h).putString("remote", r)
+                .putBoolean("useRemote", target != h)
+                .putBoolean("ssl", ssl).putString("user", user.trim()).putString("cert", pin)
+                .putBoolean("wifi", route != null)
+                .putString("pw", encrypt(password)).remove("token").remove("sid")
+            if (target == h) e.putInt("port", port) else e.putInt("rport", port)
+            if (target != h && homePorts.size == 1) e.putInt("port", homePorts[0])
+            if (target == h && r.isNotEmpty() && awayPorts.size == 1) e.putInt("rport", awayPorts[0])
+            e.commit()
+            sid = null
+            cachedClient = null
+            smbCtx = null
+            needsSignIn = false
+            routeCheck = false
+            lastOnWifi = onWifi(ctx)
+            return LoginResult.Ok
+        }
+        val what = if (kind == KIND_SMB) "file sharing (SMB)" else "WebDAV"
+        val hint = if (kind == KIND_SMB) "\nCheck that file sharing (SMB) is turned on for the server, and that this device is on the same network or connected through Tailscale or a VPN."
+            else "\nCheck that WebDAV is turned on in the server's settings and which port it uses."
+        return LoginResult.Failed("Couldn't reach the server's $what.\n" + tried.distinct().joinToString("\n") + hint)
+    }
+
+    /** For WebDAV and SMB: makes sure the home or away address that works is in use. */
+    @Synchronized
+    fun prepare(ctx: Context) {
+        if (lastOnWifi != null && lastOnWifi != onWifi(ctx)) routeCheck = true
+        if (routeCheck) {
+            routeCheck = false
+            ensureRoute(ctx)
+        }
+    }
+
+    @Volatile private var smbCtx: jcifs.CIFSContext? = null
+    @Volatile private var smbFor = ""
+
+    private fun smbContext(ctx: Context, s: Settings): jcifs.CIFSContext {
+        smbCtx?.let { if (smbFor == s.user) return it }
+        val pw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pw", null)?.let { decrypt(it) }
+            ?: throw AuthException("Sign in to the server again")
+        return Smb.context(s.user, pw).also { smbCtx = it; smbFor = s.user }
+    }
+
+    /** Runs a WebDAV or SMB request on the address that works, finding it again once if it fails. */
+    private fun <T> other(ctx: Context, block: (Settings) -> T): T {
+        for (attempt in 0..1) {
+            prepare(ctx)
+            val s = settings(ctx) ?: throw IOException("Not signed in to the server")
+            try {
+                return block(s)
+            } catch (e: IOException) {
+                val auth = e.message?.contains("user name or password") == true
+                if (attempt == 1 || auth) throw e
+                recheckRoute()
+            }
+        }
+        throw IOException("Server request failed")
+    }
+
+    /** SMB: a stream of [path] from [position], and the file's length. */
+    fun smbOpen(ctx: Context, path: String, position: Long): Pair<java.io.InputStream, Long> =
+        other(ctx) { s -> Smb.open(smbContext(ctx, s), s.activeHost, s.activePort, path, position) }
+
     /** A valid session id, signing in again with the saved token when needed. */
     @Synchronized
     fun ensureSid(ctx: Context): String {
@@ -423,10 +632,27 @@ object Nas {
             s.route == "remote" -> (if (isTailscale(s.remote)) "Tailscale " else "away ") + s.activeHost + ":" + s.remotePort
             else -> "home " + s.activeHost + ":" + s.port
         }
+        val away = s.route == "remote"
+        if (s.kind == KIND_SMB) {
+            val ok = Smb.probe(s.activeHost, s.activePort, if (away) 8000 else 5000)
+            if (!ok) routeNotes.add("$label: no answer from file sharing")
+            return ok
+        }
+        if (s.kind == KIND_WEBDAV) return try {
+            val c = client(ctx).newBuilder().callTimeout(if (away) 15L else 9L, TimeUnit.SECONDS)
+                .connectTimeout(if (away) 8L else 5L, TimeUnit.SECONDS).build()
+            val code = Dav.probe(c, base(s).build(), s.root)
+            // 401/403: the server is there, the sign-in is checked when listing.
+            val ok = code == 207 || code == 401 || code == 403
+            if (!ok) routeNotes.add("$label: answered, but not as WebDAV (HTTP $code)")
+            ok
+        } catch (e: Exception) {
+            routeNotes.add("$label: " + (if (e is SocketTimeoutException || e is java.io.InterruptedIOException) "no answer (timed out)" else e.message?.take(60) ?: e.javaClass.simpleName))
+            false
+        }
         return try {
             val url = base(s).addPathSegments("cgi-bin/authLogin.cgi").build()
             // An away address (e.g. Tailscale) can take a little longer to answer than the home one.
-            val away = s.route == "remote"
             val c = client(ctx).newBuilder().callTimeout(if (away) 15L else 9L, TimeUnit.SECONDS)
                 .connectTimeout(if (away) 8L else 5L, TimeUnit.SECONDS).build()
             val ok = c.newCall(Request.Builder().url(url).build()).execute().use { r ->
@@ -468,7 +694,7 @@ object Nas {
         val p0 = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (moved && wifiNow && s.route != "lan") {
             // Just got home: the home address is faster and never expires, so use it if it answers.
-            for (port in (listOf(s.port) + (if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80))).filter { it > 0 }.distinct()) {
+            for (port in (listOf(s.port) + defaultPorts(s.kind, s.ssl)).filter { it > 0 }.distinct()) {
                 setRoute(p0, "lan", port)
                 if (reachable(ctx)) return
             }
@@ -476,7 +702,7 @@ object Nas {
         }
         if (fitsNetwork && (reachable(ctx) || (!moved && reachable(ctx)))) return
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val defaults = if (s.ssl) listOf(443, 8081, 5001) else listOf(8080, 80)
+        val defaults = defaultPorts(s.kind, s.ssl)
         // On Wi-Fi: home first, then the away address. On mobile data: only the away address.
         val preferred = if (wifiNow) listOf("lan", "remote") else listOf("remote")
         val order = preferred.filter {
@@ -588,6 +814,8 @@ object Nas {
 
     /** The shared folders at the top of the NAS (Music, Multimedia, Public…). */
     fun shares(ctx: Context): List<Entry> {
+        val s0 = settings(ctx) ?: throw IOException("Not signed in to the server")
+        if (s0.kind != KIND_QNAP) return list(ctx, s0.root.ifEmpty { "/" }).filter { it.isFolder }
         val body = util(ctx) {
             addQueryParameter("func", "get_tree")
             addQueryParameter("is_iso", "0")
@@ -601,6 +829,14 @@ object Nas {
     }
 
     fun list(ctx: Context, path: String): List<Entry> {
+        when (settings(ctx)?.kind) {
+            KIND_WEBDAV -> return other(ctx) { s ->
+                Dav.list(client(ctx), base(s).build(), path).map { Entry(it.name, it.path, it.isFolder, it.size) }
+            }
+            KIND_SMB -> return other(ctx) { s ->
+                Smb.list(smbContext(ctx, s), s.activeHost, s.activePort, path).map { Entry(it.name, it.path, it.isFolder, it.size) }
+            }
+        }
         val out = ArrayList<Entry>()
         var start = 0
         while (true) {
@@ -691,7 +927,14 @@ object Nas {
 
     fun resolve(ctx: Context, spec: DataSpec): DataSpec {
         val path = spec.uri.path ?: throw IOException("Bad NAS address")
-        val s = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        val s0 = settings(ctx) ?: throw IOException("Not signed in to the NAS")
+        if (s0.kind == KIND_SMB) throw IOException("SMB songs are read directly, not over the web")
+        if (s0.kind == KIND_WEBDAV) {
+            prepare(ctx)
+            val s = settings(ctx) ?: throw IOException("Not signed in to the server")
+            return spec.buildUpon().setUri(Uri.parse(Dav.url(base(s).build(), path, false).toString())).build()
+        }
+        val s = s0
         val parent = path.substringBeforeLast('/', "")
         val file = path.substringAfterLast('/')
         val url = base(s).addPathSegments("cgi-bin/filemanager/utilRequest.cgi")
@@ -711,31 +954,39 @@ object Nas {
      * or the index of an M4A), not the music. Returns null if that would mean the whole file.
      */
     fun fetchHead(ctx: Context, path: String, max: Int = 3_000_000): ByteArray? {
+        if (settings(ctx)?.kind == KIND_SMB) {
+            val (input, _) = smbOpen(ctx, path, 0L)
+            return input.use { readHead(it, max) }
+        }
         val url = resolve(ctx, DataSpec(Uri.parse(trackUri(path)))).uri.toString()
         client(ctx).newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("NAS answered ${r.code}")
             if (!isSongContentType(r.header("Content-Type"))) throw IOException("The NAS connection dropped")
             val input = r.body?.byteStream() ?: return null
-            val out = java.io.ByteArrayOutputStream()
-            val tmp = ByteArray(16384)
-            fun readTo(target: Int): Boolean {
-                while (out.size() < target) {
-                    val n = input.read(tmp, 0, minOf(tmp.size, target - out.size()))
-                    if (n < 0) return false
-                    out.write(tmp, 0, n)
-                }
-                return true
-            }
-            readTo(65536)
-            repeat(6) {
-                val need = neededBytes(out.toByteArray())
-                if (need < 0) return null
-                if (need <= out.size()) return out.toByteArray()
-                if (need > max) return null
-                if (!readTo(need)) return out.toByteArray()
-            }
-            return out.toByteArray()
+            return readHead(input, max)
         }
+    }
+
+    private fun readHead(input: java.io.InputStream, max: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val tmp = ByteArray(16384)
+        fun readTo(target: Int): Boolean {
+            while (out.size() < target) {
+                val n = input.read(tmp, 0, minOf(tmp.size, target - out.size()))
+                if (n < 0) return false
+                out.write(tmp, 0, n)
+            }
+            return true
+        }
+        readTo(65536)
+        repeat(6) {
+            val need = neededBytes(out.toByteArray())
+            if (need < 0) return null
+            if (need <= out.size()) return out.toByteArray()
+            if (need > max) return null
+            if (!readTo(need)) return out.toByteArray()
+        }
+        return out.toByteArray()
     }
 
     /** How many bytes from the start hold the details; -1 if they're at the end of the file. */
