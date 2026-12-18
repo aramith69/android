@@ -140,10 +140,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             refreshSaved()
         } else {
             readSongDetails(auto = true)
-            viewModelScope.launch {
-                val names = withContext(Dispatchers.IO) { WatchSync.watches(ctx) }
-                watchStatus = if (names.isEmpty()) "NO WATCH CONNECTED" else names.first().uppercase() + " · CONNECTED"
-            }
         }
         viewModelScope.launch {
             while (isActive) {
